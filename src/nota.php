@@ -6,10 +6,14 @@ include 'header.php';
 $idNota = (int)$_GET['id'];
 $esAdmin = (isset($_SESSION['rol']) && $_SESSION['rol'] === 'Administrador');
 
-// Función de formato estricto
+// Función de formato estricto: +0.00 / -0.00 x 0 Add +0.00
 function formatoGrad($e, $c, $ej, $a) {
-    $g = sprintf("%+0.2f / %+0.2f x %d", $e, $c, $ej);
-    if ((float)$a != 0.00) $g .= " Add " . sprintf("%+0.2f", $a);
+    $esfStr = ((float)$e >= 0 ? '+' : '-') . sprintf("%0.2f", abs((float)$e));
+    $cilStr = '-' . sprintf("%0.2f", abs((float)$c));
+    $g = "{$esfStr} / {$cilStr} x " . (int)$ej;
+    if ((float)$a != 0.00) {
+        $g .= " Add +" . sprintf("%0.2f", abs((float)$a));
+    }
     return $g;
 }
 
@@ -133,17 +137,18 @@ $saldoPendiente = $totalVenta - $totalAbonos;
                 <select name="id_mica" class="select-filtrable form-select" required>
                     <option value="">Seleccione mica...</option>
                     <?php
-                    $m = $conn->query("SELECT m.*, mar.nombre as marca, t.nombre as tratamiento, g.esf, g.cil, g.eje, g.adi
+                    $m = $conn->query("SELECT m.*, mar.nombre as marca, t.nombre as tratamiento, g.esf, g.cil, g.eje, g.adi as grad_adi
                                        FROM micas m
                                        JOIN marcas mar ON m.id_marca = mar.id_marca
                                        JOIN graduaciones g ON m.id_grad = g.id_grad
                                        JOIN tratamientos t ON m.id_tratamiento = t.id_tratamiento");
                     while($r = $m->fetch_assoc()) {
-                        $grad = sprintf("%+0.2f / %+0.2f x %d", $r['esf'], $r['cil'], $r['eje']);
-                        if ((float)$r['adi'] != 0.00) $grad .= " Add " . sprintf("%+0.2f", $r['adi']);
+                        $adiVal = ((float)$r['adi'] != 0.00) ? $r['adi'] : $r['grad_adi'];
+                        $grad = formatoGrad($r['esf'], $r['cil'], $r['eje'], $adiVal);
                         $label = "{$r['marca']} | {$r['serie']} | {$grad} | {$r['tratamiento']} | {$r['vision']}";
                 echo "<option value='{$r['id_mica']}'>$label</option>";
-            }?>
+                    }
+                    ?>
         </select>
                 <input type="number" name="cantidad" class="form-control mt-2 mb-2" value="1" min="1" required>
                 <button type="submit" name="add_mica" class="btn btn-primary w-100">Agregar Mica</button>
@@ -151,7 +156,6 @@ $saldoPendiente = $totalVenta - $totalAbonos;
         </div>
     </div>
 </div>
-<?php include 'footer.php'; ?>
 <script src="https://code.jquery.com/jquery-3.7.0.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
     <script>
@@ -189,4 +193,5 @@ $saldoPendiente = $totalVenta - $totalAbonos;
           }
         }
     </script>
+<?php include 'footer.php'; ?>
 

@@ -1,16 +1,23 @@
 $(document).ready(function() {
-        $('.select-filtrable').select2({
-            width: '100%',
-            minimumResultsForSearch: 0,
-            matcher: function(params, data) {
-                if ($.trim(params.term) === '') return data;
-                var pattern = params.term.toUpperCase().split(' ').map(term => term.replace(/[.*+?^${}()|[\\\]\\]/g, '\\$&')).join('.*');
-                var regex = new RegExp(pattern, 'i');
-                return regex.test(data.text.toUpperCase().replace(/\//g, ' ')) ? data : null;
-            }
-        });
+    $('.select-filtrable').select2({
+        width: '100%',
+        placeholder: 'Buscar...',
+        allowClear: true,
+        minimumResultsForSearch: 0,
+        matcher: function(params, data) {
+            if ($.trim(params.term) === '') return data;
+            if (typeof data.text === 'undefined') return null;
+            var pattern = params.term.toUpperCase().split(' ').map(term => term.replace(/[.*+?^${}()|[\\\]\\]/g, '\\$&')).join('.*');
+            var regex = new RegExp(pattern, 'i');
+            return regex.test(data.text.toUpperCase().replace(/\//g, ' ')) ? data : null;
+        }
+    });
+
     $(document).on('select2:open', function() {
-        document.querySelector('.select2-container--open .select2-search__field').focus();
+        var searchField = document.querySelector('.select2-container--open .select2-search__field');
+        if (searchField) {
+            searchField.focus();
+        }
     });
 
     $(document).on('keypress', '.cantidad-input', function(e) {
@@ -32,4 +39,3 @@ $(document).ready(function() {
         }
     });
 });
-
