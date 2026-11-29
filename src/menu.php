@@ -7,7 +7,8 @@
         <div class="collapse navbar-collapse" id="navbarNav">
             <ul class="navbar-nav">
                 <li class="nav-item"><a class="nav-link" href="index.php">Ventas</a></li>
-                <li class="nav-item"><a class="nav-link" href="alta_material.php">Inventario</a></li>
+                <li class="nav-item"><a class="nav-link" href="alta_material.php">Alta de Material</a></li>
+                <li class="nav-item"><a class="nav-link" href="conteo.php">Conteo Físico</a></li>
                 <li class="nav-item"><a class="nav-link" href="catalogos.php">Catálogos</a></li>
                 <li class="nav-item"><a class="nav-link" href="clientes.php">Clientes</a></li>
                 <li class="nav-item"><a class="nav-link" href="reportes.php">Reportes</a></li>
