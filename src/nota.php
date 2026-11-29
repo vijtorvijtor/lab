@@ -27,11 +27,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 if (isset($_POST['add_mica'])) {
     $idMica = (int)$_POST['id_mica'];
     $cantidad = (int)$_POST['cantidad'];
-    $conn->query("INSERT INTO partidas (id_nota, tipo_partida, id_mica, cantidad, descripcion, precio_unitario, fecha_partida)
-                      SELECT $idNota, 'mica', m.id_mica, $cantidad, CONCAT(mar.nombre, ' ', m.serie, ' ', m.vision), m.precio_venta, NOW()
-                      FROM micas m JOIN marcas mar ON m.id_marca = mar.id_marca WHERE m.id_mica = $idMica");
-    // Reducir stock
-    $conn->query("UPDATE micas SET stock_actual = stock_actual - $cantidad WHERE id_mica = $idMica");
+    if ($cantidad > 0 && $idMica > 0) {
+        $resM = $conn->query("SELECT m.*, mar.nombre as marca, t.nombre as tratamiento, g.esf, g.cil, g.eje, g.adi as grad_adi
+                              FROM micas m
+                              JOIN marcas mar ON m.id_marca = mar.id_marca
+                              JOIN graduaciones g ON m.id_grad = g.id_grad
+                              JOIN tratamientos t ON m.id_tratamiento = t.id_tratamiento
+                              WHERE m.id_mica = $idMica");
+        if ($rowM = $resM->fetch_assoc()) {
+            $adiVal = ((float)$rowM['adi'] != 0.00) ? $rowM['adi'] : $rowM['grad_adi'];
+            $grad = formatoGrad($rowM['esf'], $rowM['cil'], $rowM['eje'], $adiVal);
+            $descMica = "{$grad} | {$rowM['marca']} | {$rowM['tratamiento']}";
+            $precio = (float)($rowM['precio_venta'] > 0 ? $rowM['precio_venta'] : 0.00);
+
+            $stmt = $conn->prepare("INSERT INTO partidas (id_nota, tipo_partida, id_mica, cantidad, descripcion, precio_unitario, fecha_partida) VALUES (?, 'mica', ?, ?, ?, ?, NOW())");
+            $stmt->bind_param("iiisd", $idNota, $idMica, $cantidad, $descMica, $precio);
+            $stmt->execute();
+
+            // Reducir stock
+            $conn->query("UPDATE micas SET stock_actual = stock_actual - $cantidad WHERE id_mica = $idMica");
+        }
+    }
 }
 if (isset($_POST['add_servicio'])) {
     $tipo = $_POST['tipo_servicio'];
@@ -49,10 +65,12 @@ if (isset($_POST['add_abono'])) {
 }
 
 // Obtener detalles de la nota
-$resNota = $conn->query("SELECT n.*, c.nombre as cliente FROM notas n JOIN clientes c ON n.id_cliente = c.id_cliente WHERE n.id_nota = $idNota");
+$resNota = $conn->query("SELECT n.*, c.nombre as cliente, c.optica FROM notas n JOIN clientes c ON n.id_cliente = c.id_cliente WHERE n.id_nota = $idNota");
 $nota = $resNota->fetch_assoc();
 
 if (!$nota) { die("Nota no encontrada."); }
+
+$clienteLabel = (!empty($nota['optica']) ? htmlspecialchars($nota['optica']) . " - " . htmlspecialchars($nota['cliente']) : htmlspecialchars($nota['cliente']));
 
 // Obtener totales
 $resTotales = $conn->query("SELECT SUM(precio_unitario * cantidad) as total FROM partidas WHERE id_nota = $idNota");
@@ -65,7 +83,7 @@ $saldoPendiente = $totalVenta - $totalAbonos;
 <div class="row g-4">
     <div class="col-md-8">
         <div class="card p-4 shadow-sm">
-            <h3 class="mb-4">Nota #<?php echo $idNota; ?> <small class="text-muted">| Cliente: <?php echo $nota['cliente']; ?></small></h3>
+            <h3 class="mb-4">Nota #<?php echo $idNota; ?> <small class="text-muted">| Cliente: <?php echo $clienteLabel; ?></small></h3>
             <table class="table table-hover" id="tablaPartidas">
         <thead>
             <tr>
@@ -93,11 +111,45 @@ $saldoPendiente = $totalVenta - $totalAbonos;
     </div>
 
     <div class="col-md-4">
+        <div class="card p-4 shadow-sm mb-3 border-primary">
+            <h5 class="text-primary fw-bold">👓 Agregar Mica (Producto Principal)</h5>
+            <form method="POST">
+                <label class="small text-muted mb-1">Mica (Graduación | Marca | Tratamiento):</label>
+                <select name="id_mica" class="select-filtrable form-select" required>
+                    <option value="">Seleccione mica...</option>
+                    <?php
+                    $m = $conn->query("SELECT m.*, mar.nombre as marca, t.nombre as tratamiento, g.esf, g.cil, g.eje, g.adi as grad_adi
+                                       FROM micas m
+                                       JOIN marcas mar ON m.id_marca = mar.id_marca
+                                       JOIN graduaciones g ON m.id_grad = g.id_grad
+                                       JOIN tratamientos t ON m.id_tratamiento = t.id_tratamiento
+                                       WHERE m.stock_actual > 0
+                                       ORDER BY mar.nombre ASC, g.esf ASC");
+                    while($r = $m->fetch_assoc()) {
+                        $adiVal = ((float)$r['adi'] != 0.00) ? $r['adi'] : $r['grad_adi'];
+                        $grad = formatoGrad($r['esf'], $r['cil'], $r['eje'], $adiVal);
+                        $label = "{$grad} | {$r['marca']} | {$r['tratamiento']} (Stock: {$r['stock_actual']})";
+                        echo "<option value='{$r['id_mica']}'>$label</option>";
+                    }
+                    ?>
+                </select>
+                <div class="row mt-2 g-2">
+                    <div class="col-5">
+                        <label class="small text-muted">Cantidad:</label>
+                        <input type="number" name="cantidad" class="form-control" value="1" min="1" required>
+                    </div>
+                    <div class="col-7 align-self-end">
+                        <button type="submit" name="add_mica" class="btn btn-primary w-100 fw-bold">+ Agregar Mica</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+
         <form method="POST" class="card p-3 mb-3">
             <label>Estado de Nota:</label>
             <select name="estatus" class="form-select">
                 <option value="abierta" <?php echo $nota['estatus'] == 'abierta' ? 'selected' : ''; ?>>Abierta</option>
-                <option value="cerrada" <?php echo $nota['cerrada'] == 'cerrada' ? 'selected' : ''; ?>>Cerrada</option>
+                <option value="cerrada" <?php echo $nota['estatus'] == 'cerrada' ? 'selected' : ''; ?>>Cerrada</option>
                 <option value="cancelada" <?php echo $nota['estatus'] == 'cancelada' ? 'selected' : ''; ?>>Cancelada</option>
         </select>
             <button type="submit" name="update_estatus" class="btn btn-warning mt-2">Actualizar Estado</button>
@@ -121,51 +173,19 @@ $saldoPendiente = $totalVenta - $totalAbonos;
         <div class="card p-4 shadow-sm mb-3">
             <h5>Agregar Servicio</h5>
             <form method="POST" class="d-flex flex-column gap-2">
-            <select name="tipo_servicio" class="form-select">
-                <option value="Bisel">Bisel</option><option value="Reparacion">Reparación</option>
-                <option value="Taladro">Taladro</option><option value="Facetado">Facetado</option>
-                <option value="Ranurado">Ranurado</option>
-            </select>
+                <select name="tipo_servicio" class="form-select">
+                    <option value="Bisel">Bisel</option><option value="Reparacion">Reparación</option>
+                    <option value="Taladro">Taladro</option><option value="Facetado">Facetado</option>
+                    <option value="Ranurado">Ranurado</option>
+                </select>
                 <input type="number" name="precio" class="form-control" step="0.01" placeholder="Precio" required>
                 <button type="submit" name="add_servicio" class="btn btn-warning">Agregar Servicio</button>
             </form>
         </div>
-
-        <div class="card p-4 mb-3">
-            <h5>Agregar Mica</h5>
-    <form method="POST">
-                <select name="id_mica" class="select-filtrable form-select" required>
-                    <option value="">Seleccione mica...</option>
-                    <?php
-                    $m = $conn->query("SELECT m.*, mar.nombre as marca, t.nombre as tratamiento, g.esf, g.cil, g.eje, g.adi as grad_adi
-                                       FROM micas m
-                                       JOIN marcas mar ON m.id_marca = mar.id_marca
-                                       JOIN graduaciones g ON m.id_grad = g.id_grad
-                                       JOIN tratamientos t ON m.id_tratamiento = t.id_tratamiento");
-                    while($r = $m->fetch_assoc()) {
-                        $adiVal = ((float)$r['adi'] != 0.00) ? $r['adi'] : $r['grad_adi'];
-                        $grad = formatoGrad($r['esf'], $r['cil'], $r['eje'], $adiVal);
-                        $label = "{$r['marca']} | {$r['serie']} | {$grad} | {$r['tratamiento']} | {$r['vision']}";
-                echo "<option value='{$r['id_mica']}'>$label</option>";
-                    }
-                    ?>
-        </select>
-                <input type="number" name="cantidad" class="form-control mt-2 mb-2" value="1" min="1" required>
-                <button type="submit" name="add_mica" class="btn btn-primary w-100">Agregar Mica</button>
-    </form>
-        </div>
     </div>
 </div>
-<script src="https://code.jquery.com/jquery-3.7.0.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
-    <script>
-        $(document).ready(function() {
-            $('.select-filtrable').select2({
-                placeholder: "Buscar...",
-                allowClear: true
-            });
-        });
-        function sortTable(n) {
+<script>
+function sortTable(n) {
           var table = document.getElementById("tablaPartidas");
           var rows, switching, i, x, y, shouldSwitch, dir, switchcount = 0;
           switching = true;
