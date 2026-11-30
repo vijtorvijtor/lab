@@ -166,7 +166,7 @@ $saldoPendiente = $totalVenta - $totalAbonos;
         <div class="card p-4 shadow-sm mb-3 border-primary">
             <h5 class="text-primary fw-bold">👓 Agregar Mica (Producto Principal)</h5>
             <form method="POST" id="formMicaNota">
-                <label class="small text-muted mb-1">Mica (Graduación | Marca | Tratamiento):</label>
+                <label class="small text-muted mb-1">Mica (Marca | Tratamiento | Graduación y Stock):</label>
                 <select name="id_mica" id="selMica" class="select-filtrable form-select" required>
                     <option value="">Seleccione mica...</option>
                     <?php
@@ -176,11 +176,12 @@ $saldoPendiente = $totalVenta - $totalAbonos;
                                        JOIN graduaciones g ON m.id_grad = g.id_grad
                                        JOIN tratamientos t ON m.id_tratamiento = t.id_tratamiento
                                        WHERE m.stock_actual > 0
-                                       ORDER BY mar.nombre ASC, g.esf ASC");
+                                       ORDER BY mar.nombre ASC, t.nombre ASC, g.esf ASC");
                     while($r = $m->fetch_assoc()) {
                         $adiVal = ((float)$r['adi'] != 0.00) ? $r['adi'] : $r['grad_adi'];
                         $grad = formatoGrad($r['esf'], $r['cil'], $r['eje'], $adiVal);
-                        $label = "{$grad} | {$r['marca']} | {$r['tratamiento']} (Stock: {$r['stock_actual']})";
+                        // Formato: Marca | Tratamiento | Graduación y Stock
+                        $label = "{$r['marca']} | {$r['tratamiento']} | {$grad} (Stock: {$r['stock_actual']})";
                         $pUnit = (float)($r['precio_venta'] > 0 ? $r['precio_venta'] : 0.00);
                         echo "<option value='{$r['id_mica']}' data-precio='{$pUnit}'>$label</option>";
                     }

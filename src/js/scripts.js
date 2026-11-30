@@ -7,9 +7,15 @@ $(document).ready(function() {
         matcher: function(params, data) {
             if ($.trim(params.term) === '') return data;
             if (typeof data.text === 'undefined') return null;
-            var pattern = params.term.toUpperCase().split(' ').map(term => term.replace(/[.*+?^${}()|[\\\]\\]/g, '\\$&')).join('.*');
-            var regex = new RegExp(pattern, 'i');
-            return regex.test(data.text.toUpperCase().replace(/\//g, ' ')) ? data : null;
+            // Soporta filtro multi-términos con lógica && (sin importar orden de palabras)
+            var terms = $.trim(params.term).toLowerCase().split(/\s+/).filter(Boolean);
+            var text = data.text.toLowerCase();
+            for (var i = 0; i < terms.length; i++) {
+                if (text.indexOf(terms[i]) === -1) {
+                    return null;
+                }
+            }
+            return data;
         }
     });
 
