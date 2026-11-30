@@ -35,7 +35,7 @@ CREATE TABLE notas (
 CREATE TABLE partidas (
     id_partida INT AUTO_INCREMENT PRIMARY KEY,
     id_nota INT,
-    tipo_partida ENUM('mica', 'servicio'),
+    tipo_partida VARCHAR(50) NOT NULL DEFAULT 'mica',
     id_mica INT NULL,
     cantidad INT,
     descripcion VARCHAR(100),

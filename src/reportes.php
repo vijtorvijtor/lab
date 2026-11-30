@@ -10,13 +10,59 @@ if (isset($_GET['export'])) {
     $output = fopen('php://output', 'w');
 
     if ($tipo == 'ventas') {
-        fputcsv($output, ['ID Nota', 'Cliente', 'Fecha', 'Estatus']);
-        $res = $conn->query("SELECT n.id_nota, c.nombre, n.fecha_apertura, n.estatus FROM notas n JOIN clientes c ON n.id_cliente = c.id_cliente");
-        while($r = $res->fetch_assoc()) fputcsv($output, $r);
+        fputcsv($output, ['ID Nota', 'Cliente', 'Optica', 'Fecha Apertura', 'Estatus', 'Total Venta', 'Total Abonos', 'Saldo Pendiente']);
+        $sql = "SELECT n.id_nota, c.nombre as cliente, c.optica, n.fecha_apertura, n.estatus,
+                COALESCE((SELECT SUM(IF(p.subtotal > 0, p.subtotal, (p.precio_unitario * p.cantidad * (1 - (p.descuento_porcentaje / 100))))) FROM partidas p WHERE p.id_nota = n.id_nota), 0) as total_venta,
+                COALESCE((SELECT SUM(a.monto) FROM abonos a WHERE a.id_nota = n.id_nota), 0) as total_abonos
+                FROM notas n 
+                JOIN clientes c ON n.id_cliente = c.id_cliente 
+                ORDER BY n.id_nota DESC";
+        $res = $conn->query($sql);
+        while($r = $res->fetch_assoc()) {
+            $saldo = (float)$r['total_venta'] - (float)$r['total_abonos'];
+            fputcsv($output, [
+                $r['id_nota'],
+                $r['cliente'],
+                $r['optica'],
+                $r['fecha_apertura'],
+                $r['estatus'],
+                number_format((float)$r['total_venta'], 2, '.', ''),
+                number_format((float)$r['total_abonos'], 2, '.', ''),
+                number_format($saldo, 2, '.', '')
+            ]);
+        }
     } elseif ($tipo == 'inventario') {
-        fputcsv($output, ['Graduación', 'Marca', 'Ubicación', 'Stock']);
-        $res = $conn->query("SELECT CONCAT(g.esf, '/', g.cil), mar.nombre, m.ubicacion, m.stock_actual FROM micas m JOIN graduaciones g ON m.id_grad = g.id_grad JOIN marcas mar ON m.id_marca = mar.id_marca");
-        while($r = $res->fetch_assoc()) fputcsv($output, $r);
+        fputcsv($output, ['ID Mica', 'Graduación', 'Marca', 'Material', 'Tratamiento', 'Visión', 'Ubicación', 'Stock Actual', 'Conteo Físico', 'Estado Stock']);
+        $sql = "SELECT m.id_mica, g.esf, g.cil, g.eje, g.adi, mar.nombre as marca, mat.nombre as material, t.nombre as tratamiento, v.nombre as vision, m.ubicacion, m.stock_actual, m.conteo_fisico
+                FROM micas m
+                JOIN graduaciones g ON m.id_grad = g.id_grad
+                JOIN marcas mar ON m.id_marca = mar.id_marca
+                JOIN materiales mat ON m.id_material = mat.id_material
+                JOIN tratamientos t ON m.id_tratamiento = t.id_tratamiento
+                JOIN visiones v ON m.id_vision = v.id_vision
+                ORDER BY mar.nombre ASC, g.esf ASC";
+        $res = $conn->query($sql);
+        while($r = $res->fetch_assoc()) {
+            $esfStr = ((float)$r['esf'] >= 0 ? '+' : '-') . sprintf("%0.2f", abs((float)$r['esf']));
+            $cilStr = '-' . sprintf("%0.2f", abs((float)$r['cil']));
+            $grad = "{$esfStr} / {$cilStr} x " . (int)$r['eje'];
+            if ((float)$r['adi'] != 0.00) {
+                $grad .= " Add +" . sprintf("%0.2f", abs((float)$r['adi']));
+            }
+            $alerta = ((int)$r['stock_actual'] <= 1) ? 'CRÍTICO (<=1)' : 'NORMAL';
+            fputcsv($output, [
+                $r['id_mica'],
+                $grad,
+                $r['marca'],
+                $r['material'],
+                $r['tratamiento'],
+                $r['vision'],
+                $r['ubicacion'],
+                $r['stock_actual'],
+                $r['conteo_fisico'] ?? $r['stock_actual'],
+                $alerta
+            ]);
+        }
     }
     exit;
 }

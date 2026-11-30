@@ -71,6 +71,15 @@ if (isset($_POST['add_abono'])) {
     $monto = (float)$_POST['monto'];
     $conn->query("INSERT INTO abonos (id_nota, monto, fecha, forma_pago) VALUES ($idNota, $monto, NOW(), 'Efectivo')");
 }
+if (isset($_POST['update_fecha_partida'])) {
+    $idPartida = (int)$_POST['id_partida'];
+    $nuevaFecha = $_POST['fecha_partida'];
+    if (!empty($nuevaFecha)) {
+        $stmtF = $conn->prepare("UPDATE partidas SET fecha_partida = ? WHERE id_partida = ? AND id_nota = ?");
+        $stmtF->bind_param("sii", $nuevaFecha, $idPartida, $idNota);
+        $stmtF->execute();
+    }
+}
 if (isset($_POST['del_partida']) && $esAdmin) {
     $idPartida = (int)$_POST['id_partida'];
     // Si es mica, devolver stock
@@ -132,7 +141,15 @@ $saldoPendiente = $totalVenta - $totalAbonos;
                         echo "<td>$".number_format($pUnit, 2)."</td>";
                         echo "<td class='text-center text-danger'>" . ($desc > 0 ? number_format($desc, 1)."%" : "0%") . "</td>";
                         echo "<td class='fw-bold text-success'>$".number_format($sub, 2)."</td>";
-                        echo "<td><small class='text-muted'>{$row['fecha_partida']}</small></td>";
+                        $fVal = !empty($row['fecha_partida']) ? date('Y-m-d\TH:i', strtotime($row['fecha_partida'])) : '';
+                        $fDisp = !empty($row['fecha_partida']) ? date('d/m/Y H:i', strtotime($row['fecha_partida'])) : '-';
+                        echo "<td>";
+                        echo "<form method='POST' class='d-flex align-items-center gap-1 m-0'>";
+                        echo "<input type='hidden' name='id_partida' value='{$row['id_partida']}'>";
+                        echo "<input type='datetime-local' name='fecha_partida' value='{$fVal}' class='form-control form-control-sm' style='max-width:175px; font-size:0.8rem;'>";
+                        echo "<button type='submit' name='update_fecha_partida' class='btn btn-sm btn-outline-secondary' title='Guardar fecha' style='padding: 2px 6px;'>✓</button>";
+                        echo "</form>";
+                        echo "</td>";
                         echo "<td>";
                         if($esAdmin) {
                             echo '<form method="POST" onsubmit="return confirm(\'¿Eliminar partida?\');"><input type="hidden" name="id_partida" value="'.$row['id_partida'].'"><button type="submit" name="del_partida" class="btn btn-sm btn-outline-danger">x</button></form>';
