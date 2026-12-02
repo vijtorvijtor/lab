@@ -96,7 +96,7 @@ include 'header.php';
                         while ($r = $res->fetch_assoc()) {
                             $esfStr = ((float)$r['esf'] >= 0 ? '+' : '-') . sprintf("%0.2f", abs((float)$r['esf']));
                             $cilStr = '-' . sprintf("%0.2f", abs((float)$r['cil']));
-                            $gradText = "{$esfStr} / {$cilStr} x " . (int)$r['eje'];
+                            $gradText = "{$esfStr} / {$cilStr}";
                             $adiVal = ((float)$r['adi'] != 0.00) ? $r['adi'] : $r['grad_adi'];
                             if ((float)$adiVal != 0.00) {
                                 $gradText .= " Add +" . sprintf("%0.2f", abs((float)$adiVal));

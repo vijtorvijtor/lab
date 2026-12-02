@@ -45,7 +45,7 @@ if (isset($_GET['export'])) {
         while($r = $res->fetch_assoc()) {
             $esfStr = ((float)$r['esf'] >= 0 ? '+' : '-') . sprintf("%0.2f", abs((float)$r['esf']));
             $cilStr = '-' . sprintf("%0.2f", abs((float)$r['cil']));
-            $grad = "{$esfStr} / {$cilStr} x " . (int)$r['eje'];
+            $grad = "{$esfStr} / {$cilStr}";
             if ((float)$r['adi'] != 0.00) {
                 $grad .= " Add +" . sprintf("%0.2f", abs((float)$r['adi']));
             }

@@ -7,13 +7,24 @@ $(document).ready(function() {
         matcher: function(params, data) {
             if ($.trim(params.term) === '') return data;
             if (typeof data.text === 'undefined') return null;
-            // Soporta filtro multi-términos con lógica && (sin importar orden de palabras)
+            // Ignorar texto informativo de '(Stock...)' para que esos números no contaminen la búsqueda
+            var cleanText = data.text.toLowerCase().replace(/\(stock[^)]*\)/g, '').trim();
             var terms = $.trim(params.term).toLowerCase().split(/\s+/).filter(Boolean);
-            var text = data.text.toLowerCase();
+            var searchPos = 0;
+
             for (var i = 0; i < terms.length; i++) {
-                if (text.indexOf(terms[i]) === -1) {
+                var term = terms[i];
+                var foundIdx = cleanText.indexOf(term, searchPos);
+                if (foundIdx === -1) {
                     return null;
                 }
+                // Avanzar el cursor hasta el final del token/bloque actual (separado por espacio, '/' o '|')
+                // para que el siguiente término evalúe obligatoriamente el siguiente campo o valor de graduación
+                var nextPos = foundIdx + term.length;
+                while (nextPos < cleanText.length && !/[\s\/|]/.test(cleanText.charAt(nextPos))) {
+                    nextPos++;
+                }
+                searchPos = nextPos;
             }
             return data;
         }

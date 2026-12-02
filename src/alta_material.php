@@ -2,6 +2,52 @@
 require_once 'auth.php';
 require_once 'db.php';
 
+// Manejo AJAX para Crear Nueva Graduación al vuelo
+if (isset($_POST['ajax_add_grad'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    $esfRaw = isset($_POST['nueva_esf']) ? trim($_POST['nueva_esf']) : '';
+    $cilRaw = isset($_POST['nuevo_cil']) ? trim($_POST['nuevo_cil']) : '';
+
+    if ($esfRaw === '' || !is_numeric($esfRaw) || $cilRaw === '' || !is_numeric($cilRaw)) {
+        exit(json_encode(['status' => 'error', 'message' => 'Ingrese valores numéricos válidos para Esfera y Cilindro.']));
+    }
+
+    // Redondear al múltiplo de 0.25 más cercano
+    $esf = round(((float)$esfRaw) * 4) / 4;
+    // El cilindro en laboratorio óptico se maneja siempre negativo (o 0.00)
+    $cil = -abs(round(((float)$cilRaw) * 4) / 4);
+    if (abs($cil) < 0.001) $cil = 0.00;
+
+    // Verificar si ya existe en graduaciones
+    $stmtG = $conn->prepare("SELECT id_grad, esf, cil, adi FROM graduaciones WHERE ABS(esf - ?) < 0.01 AND ABS(cil - ?) < 0.01 AND ABS(adi) < 0.01 LIMIT 1");
+    $stmtG->bind_param("dd", $esf, $cil);
+    $stmtG->execute();
+    $resG = $stmtG->get_result();
+
+    if ($rowG = $resG->fetch_assoc()) {
+        $idGrad = (int)$rowG['id_grad'];
+        $yaExistia = true;
+    } else {
+        $stmtInsG = $conn->prepare("INSERT INTO graduaciones (esf, cil, eje, adi) VALUES (?, ?, 0, 0.00)");
+        $stmtInsG->bind_param("dd", $esf, $cil);
+        $stmtInsG->execute();
+        $idGrad = (int)$stmtInsG->insert_id;
+        $yaExistia = false;
+    }
+
+    $esfStr = ($esf >= 0 ? '+' : '-') . sprintf("%0.2f", abs($esf));
+    $cilStr = '-' . sprintf("%0.2f", abs($cil));
+    $label = "{$esfStr} / {$cilStr}";
+
+    echo json_encode([
+        'status' => 'OK',
+        'id_grad' => $idGrad,
+        'label' => $label,
+        'ya_existia' => $yaExistia
+    ]);
+    exit;
+}
+
 // Manejo AJAX para Guardar (UPSERT con suma de stock y bitácora)
 if (isset($_POST['ajax'])) {
     $id_grad = (int)$_POST['id_grad'];
@@ -12,7 +58,8 @@ if (isset($_POST['ajax'])) {
     $vision = $conn->real_escape_string($_POST['vision']);
     $serie = $conn->real_escape_string($_POST['serie']);
     $cantidad = (int)$_POST['cantidad'];
-    $adi = isset($_POST['adiccion']) ? (float)$_POST['adiccion'] : 0.00;
+    $requiereAdi = (stripos($vision, 'Bifocal') !== false || stripos($vision, 'Progresivo') !== false);
+    $adi = ($requiereAdi && isset($_POST['adiccion'])) ? (float)$_POST['adiccion'] : 0.00;
 
     if ($cantidad <= 0) {
         exit(json_encode(['status' => 'error', 'message' => 'Cantidad inválida']));
@@ -64,8 +111,8 @@ if (isset($_POST['ajax'])) {
     $d = $resDesc->fetch_assoc();
     $esfStr = ((float)$d['esf'] >= 0 ? '+' : '-') . sprintf("%0.2f", abs((float)$d['esf']));
     $cilStr = '-' . sprintf("%0.2f", abs((float)$d['cil']));
-    $gradText = "{$esfStr} / {$cilStr} x " . (int)$d['eje'];
-    $adiVal = ((float)$adi != 0.00) ? $adi : $d['grad_adi'];
+    $gradText = "{$esfStr} / {$cilStr}";
+    $adiVal = $requiereAdi ? (((float)$adi != 0.00) ? $adi : $d['grad_adi']) : 0.00;
     if ((float)$adiVal != 0.00) $gradText .= " Add +" . sprintf("%0.2f", abs((float)$adiVal));
 
     $descripcionCompleta = "{$d['marca']} | {$serie} | {$gradText} | {$d['material']} | {$d['tratamiento']} | {$vision} | Ubic: {$ubicacion}";
@@ -97,14 +144,17 @@ include 'header.php';
             <form id="formInventario">
                 <div class="row g-3">
                     <div class="col-md-3">
-                        <label class="small fw-bold">Graduación</label>
-                        <select name="id_grad" class="select-filtrable form-select" required>
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label class="small fw-bold mb-0">Graduación</label>
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 fw-bold" id="btnToggleNuevaGrad" title="Agregar graduación inexistente">+ Nueva</button>
+                        </div>
+                        <select name="id_grad" id="selGraduacionAlta" class="select-filtrable form-select" required>
                             <?php
-                            $res = $conn->query("SELECT id_grad, esf, cil, eje, adi FROM graduaciones");
+                            $res = $conn->query("SELECT MIN(id_grad) AS id_grad, esf, cil, adi FROM graduaciones GROUP BY esf, cil, adi ORDER BY esf DESC, cil DESC");
                             while ($r = $res->fetch_assoc()) {
                                 $esfStr = ((float)$r['esf'] >= 0 ? '+' : '-') . sprintf("%0.2f", abs((float)$r['esf']));
                                 $cilStr = '-' . sprintf("%0.2f", abs((float)$r['cil']));
-                                $gradLabel = "{$esfStr} / {$cilStr} x " . (int)$r['eje'];
+                                $gradLabel = "{$esfStr} / {$cilStr}";
                                 if ((float)$r['adi'] != 0.00) {
                                     $gradLabel .= " Add +" . sprintf("%0.2f", abs((float)$r['adi']));
                                 }
@@ -112,6 +162,22 @@ include 'header.php';
                             }
                             ?>
                         </select>
+                        <div id="boxNuevaGrad" class="card p-2 mt-2 border-primary bg-light shadow-sm" style="display:none;">
+                            <div class="small fw-bold text-primary mb-1">Nueva Graduación (pasos 0.25)</div>
+                            <div class="row g-1 align-items-end">
+                                <div class="col-5">
+                                    <label class="small text-muted" style="font-size:0.75rem;">Esfera (+/-)</label>
+                                    <input type="number" step="0.25" id="inpNuevaEsf" class="form-control form-control-sm text-center" placeholder="0.00" value="0.00">
+                                </div>
+                                <div class="col-4">
+                                    <label class="small text-muted" style="font-size:0.75rem;">Cilindro (-)</label>
+                                    <input type="number" step="0.25" max="0" id="inpNuevoCil" class="form-control form-control-sm text-center" placeholder="-0.00" value="0.00">
+                                </div>
+                                <div class="col-3">
+                                    <button type="button" id="btnCrearGradAjax" class="btn btn-sm btn-success w-100 fw-bold">Crear</button>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                     <div class="col-md-2">
                         <label class="small fw-bold">Visión</label>
@@ -207,20 +273,35 @@ include 'header.php';
 
 <script>
 function toggleAdi(val) {
-    document.getElementById('divAdi').style.display = (val === 'Bifocal' || val === 'Progresivo') ? 'block' : 'none';
+    var v = (val || '').toLowerCase();
+    var mostrar = (v.indexOf('bifocal') !== -1 || v.indexOf('progresivo') !== -1);
+    document.getElementById('divAdi').style.display = mostrar ? 'block' : 'none';
 }
 
 $(document).ready(function() {
-    function enviarFormulario() {
-        var data = $('#formInventario').serializeArray();
+    // Asegurar que al iniciar y al cambiar en Select2 se actualice la visibilidad de Adición
+    toggleAdi($('#vision').val());
+    $('#vision').on('change', function() {
+        toggleAdi($(this).val());
+    });
 
-        // Forzar captura limpia de Select2
+    function enviarFormulario() {
+        var data = [];
+        var visionActual = ($('#vision').val() || '').toLowerCase();
+        var llevaAdi = (visionActual.indexOf('bifocal') !== -1 || visionActual.indexOf('progresivo') !== -1) && $('#divAdi').is(':visible');
+
+        // Captura limpia basada estrictamente en lo visible en pantalla
         $('.select-filtrable').each(function() {
             var name = $(this).attr('name');
-            var val = $(this).val();
-            data = data.filter(item => item.name !== name);
-            data.push({name: name, value: val});
+            if (name === 'adiccion' && !llevaAdi) {
+                return; // No enviar adición si está oculta o es Monofocal
+            }
+            data.push({name: name, value: $(this).val()});
         });
+        if (!llevaAdi) {
+            data.push({name: 'adiccion', value: '0.00'});
+        }
+        data.push({name: 'cantidad', value: $('#cantidad').val()});
 
         data.push({name: 'ajax', value: 1});
 
@@ -261,6 +342,46 @@ $(document).ready(function() {
             }
         });
     }
+
+    $('#btnToggleNuevaGrad').on('click', function() {
+        $('#boxNuevaGrad').slideToggle(150, function() {
+            if ($(this).is(':visible')) {
+                $('#inpNuevaEsf').focus().select();
+            }
+        });
+    });
+
+    $('#btnCrearGradAjax').on('click', function() {
+        var esf = $('#inpNuevaEsf').val();
+        var cil = $('#inpNuevoCil').val();
+        var $btn = $(this);
+        $btn.prop('disabled', true);
+
+        $.post('alta_material.php', {
+            ajax_add_grad: 1,
+            nueva_esf: esf,
+            nuevo_cil: cil
+        }, function(res) {
+            $btn.prop('disabled', false);
+            if (res && res.status === 'OK') {
+                var $sel = $('#selGraduacionAlta');
+                if ($sel.find("option[value='" + res.id_grad + "']").length === 0) {
+                    var newOpt = new Option(res.label, res.id_grad, true, true);
+                    $sel.append(newOpt).trigger('change');
+                } else {
+                    $sel.val(res.id_grad).trigger('change');
+                }
+                $('#boxNuevaGrad').slideUp(150);
+                $('#alertFeedback')
+                    .removeClass('d-none alert-danger')
+                    .addClass('alert-info')
+                    .html('👓 Graduación <strong>' + res.label + '</strong> ' + (res.ya_existia ? 'seleccionada (ya existía).' : 'creada y seleccionada.'));
+                setTimeout(function() { $('#alertFeedback').addClass('d-none'); }, 3500);
+            } else {
+                alert((res && res.message) ? res.message : 'Error al crear graduación');
+            }
+        }, 'json');
+    });
 
     $('#btnGuardar').click(function() {
         enviarFormulario();

@@ -1,24 +1,189 @@
 <?php
 require_once 'auth.php';
 require_once 'db.php';
-include 'header.php';
 
-$idNota = (int)$_GET['id'];
+$idNota = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 $esAdmin = (isset($_SESSION['rol']) && $_SESSION['rol'] === 'Administrador');
 
-// Función de formato estricto: +0.00 / -0.00 x 0 Add +0.00
+// Función de formato estricto sin eje: +0.00 / -0.00 Add +0.00
 function formatoGrad($e, $c, $ej, $a) {
     $esfStr = ((float)$e >= 0 ? '+' : '-') . sprintf("%0.2f", abs((float)$e));
     $cilStr = '-' . sprintf("%0.2f", abs((float)$c));
-    $g = "{$esfStr} / {$cilStr} x " . (int)$ej;
+    $g = "{$esfStr} / {$cilStr}";
     if ((float)$a != 0.00) {
         $g .= " Add +" . sprintf("%0.2f", abs((float)$a));
     }
     return $g;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    $action = $_POST['ajax_action'];
+
+    if ($action === 'save_batch') {
+        $items = isset($_POST['items']) ? json_decode($_POST['items'], true) : [];
+        if (!is_array($items) || empty($items)) {
+            echo json_encode(['ok' => false, 'msg' => 'No hay partidas pendientes por guardar.']);
+            exit;
+        }
+        $conn->begin_transaction();
+        try {
+            // Validar stock acumulado por mica antes de insertar
+            $reqStock = [];
+            foreach ($items as $it) {
+                if (($it['tipo_partida'] ?? '') === 'mica') {
+                    $idM = (int)($it['id_mica'] ?? 0);
+                    $cant = (int)($it['cantidad'] ?? 0);
+                    if ($idM <= 0 || $cant <= 0) throw new Exception("Datos de mica inválidos.");
+                    $reqStock[$idM] = ($reqStock[$idM] ?? 0) + $cant;
+                }
+            }
+            $micaInfo = [];
+            foreach ($reqStock as $idM => $totalCant) {
+                $resM = $conn->query("SELECT m.*, mar.nombre as marca, t.nombre as tratamiento, g.esf, g.cil, g.eje, g.adi as grad_adi
+                                      FROM micas m
+                                      JOIN marcas mar ON m.id_marca = mar.id_marca
+                                      JOIN graduaciones g ON m.id_grad = g.id_grad
+                                      JOIN tratamientos t ON m.id_tratamiento = t.id_tratamiento
+                                      WHERE m.id_mica = $idM FOR UPDATE");
+                $rowM = $resM ? $resM->fetch_assoc() : null;
+                if (!$rowM) throw new Exception("Mica ID #$idM no encontrada.");
+                if ((int)$rowM['stock_actual'] < $totalCant) {
+                    throw new Exception("Stock insuficiente para {$rowM['marca']} {$rowM['tratamiento']} (Disponible: {$rowM['stock_actual']}, Solicitado: $totalCant).");
+                }
+                $micaInfo[$idM] = $rowM;
+            }
+
+            foreach ($items as $it) {
+                $tipo = $it['tipo_partida'] ?? '';
+                $cant = max(1, (int)($it['cantidad'] ?? 1));
+                $pUnit = max(0, (float)($it['precio_unitario'] ?? 0));
+                $desc = max(0, min(100, (float)($it['descuento_porcentaje'] ?? 0)));
+                $sub = round($cant * $pUnit * (1 - ($desc / 100)), 2);
+                $fecha = !empty($it['fecha_partida']) ? date('Y-m-d H:i:s', strtotime($it['fecha_partida'])) : date('Y-m-d H:i:s');
+
+                if ($tipo === 'mica') {
+                    $idM = (int)$it['id_mica'];
+                    $rowM = $micaInfo[$idM];
+                    $adiVal = ((float)$rowM['adi'] != 0.00) ? $rowM['adi'] : $rowM['grad_adi'];
+                    $grad = formatoGrad($rowM['esf'], $rowM['cil'], $rowM['eje'], $adiVal);
+                    $descMica = "{$grad} | {$rowM['marca']} | {$rowM['tratamiento']}";
+
+                    $stmt = $conn->prepare("INSERT INTO partidas (id_nota, tipo_partida, id_mica, cantidad, descripcion, precio_unitario, descuento_porcentaje, subtotal, fecha_partida) VALUES (?, 'mica', ?, ?, ?, ?, ?, ?, ?)");
+                    $stmt->bind_param("iiisddds", $idNota, $idM, $cant, $descMica, $pUnit, $desc, $sub, $fecha);
+                    $stmt->execute();
+
+                    $conn->query("UPDATE micas SET stock_actual = stock_actual - $cant WHERE id_mica = $idM");
+                } else {
+                    $tipoServ = trim($conn->real_escape_string($tipo));
+                    $descServ = !empty($it['descripcion']) ? trim($conn->real_escape_string($it['descripcion'])) : $tipoServ;
+                    $stmt = $conn->prepare("INSERT INTO partidas (id_nota, tipo_partida, cantidad, descripcion, precio_unitario, descuento_porcentaje, subtotal, fecha_partida) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+                    $stmt->bind_param("isisddds", $idNota, $tipoServ, $cant, $descServ, $pUnit, $desc, $sub, $fecha);
+                    $stmt->execute();
+                }
+            }
+            $conn->commit();
+        } catch (Exception $e) {
+            $conn->rollback();
+            echo json_encode(['ok' => false, 'msg' => $e->getMessage()]);
+            exit;
+        }
+    } elseif ($action === 'admin_edit_saved' && $esAdmin) {
+        $idPartida = (int)($_POST['id_partida'] ?? 0);
+        $nuevaCant = max(1, (int)($_POST['cantidad'] ?? 1));
+        $nuevoPrecio = max(0, (float)($_POST['precio_unitario'] ?? 0));
+        $nuevoDesc = max(0, min(100, (float)($_POST['descuento_porcentaje'] ?? 0)));
+        $nuevaFecha = !empty($_POST['fecha_partida']) ? date('Y-m-d H:i:s', strtotime($_POST['fecha_partida'])) : date('Y-m-d H:i:s');
+        $nuevoSub = round($nuevaCant * $nuevoPrecio * (1 - ($nuevoDesc / 100)), 2);
+
+        $resP = $conn->query("SELECT * FROM partidas WHERE id_partida = $idPartida AND id_nota = $idNota");
+        if ($pData = $resP->fetch_assoc()) {
+            if ($pData['tipo_partida'] === 'mica' && (int)$pData['id_mica'] > 0) {
+                $idM = (int)$pData['id_mica'];
+                $diffCant = $nuevaCant - (int)$pData['cantidad'];
+                if ($diffCant > 0) {
+                    $resSt = $conn->query("SELECT stock_actual FROM micas WHERE id_mica = $idM");
+                    $stRow = $resSt->fetch_assoc();
+                    if ((int)$stRow['stock_actual'] < $diffCant) {
+                        echo json_encode(['ok' => false, 'msg' => 'Stock insuficiente para aumentar la cantidad. Disponible: ' . $stRow['stock_actual']]);
+                        exit;
+                    }
+                }
+                if ($diffCant != 0) {
+                    $conn->query("UPDATE micas SET stock_actual = stock_actual - ($diffCant) WHERE id_mica = $idM");
+                }
+            }
+            $stmtU = $conn->prepare("UPDATE partidas SET cantidad = ?, precio_unitario = ?, descuento_porcentaje = ?, subtotal = ?, fecha_partida = ? WHERE id_partida = ? AND id_nota = ?");
+            $stmtU->bind_param("idddsii", $nuevaCant, $nuevoPrecio, $nuevoDesc, $nuevoSub, $nuevaFecha, $idPartida, $idNota);
+            $stmtU->execute();
+        }
+    } elseif ($action === 'admin_del_saved' && $esAdmin) {
+        $idPartida = (int)($_POST['id_partida'] ?? 0);
+        $resP = $conn->query("SELECT tipo_partida, id_mica, cantidad FROM partidas WHERE id_partida = $idPartida AND id_nota = $idNota");
+        if ($pData = $resP->fetch_assoc()) {
+            if ($pData['tipo_partida'] === 'mica' && (int)$pData['id_mica'] > 0) {
+                $conn->query("UPDATE micas SET stock_actual = stock_actual + " . (int)$pData['cantidad'] . " WHERE id_mica = " . (int)$pData['id_mica']);
+            }
+            $conn->query("DELETE FROM partidas WHERE id_partida = $idPartida AND id_nota = $idNota");
+        }
+    } elseif ($action === 'add_abono') {
+        $monto = (float)($_POST['monto'] ?? 0);
+        if ($monto > 0) {
+            $stmtA = $conn->prepare("INSERT INTO abonos (id_nota, monto, fecha, forma_pago) VALUES (?, ?, NOW(), 'Efectivo')");
+            $stmtA->bind_param("id", $idNota, $monto);
+            $stmtA->execute();
+        }
+    } elseif ($action === 'update_estatus' && $esAdmin) {
+        $nuevoEstatus = $conn->real_escape_string($_POST['estatus'] ?? 'abierta');
+        $conn->query("UPDATE notas SET estatus = '$nuevoEstatus' WHERE id_nota = $idNota");
+    }
+
+    // Recalcular estado completo para devolver al cliente sin recargar
+    $partidasGuardadas = [];
+    $resPart = $conn->query("SELECT * FROM partidas WHERE id_nota = $idNota ORDER BY id_partida ASC");
+    $totalGuardado = 0.0;
+    while ($r = $resPart->fetch_assoc()) {
+        $c = (int)$r['cantidad'];
+        $pu = (float)$r['precio_unitario'];
+        $d = (float)($r['descuento_porcentaje'] ?? 0);
+        $s = (float)($r['subtotal'] > 0 ? $r['subtotal'] : ($c * $pu * (1 - ($d / 100))));
+        $totalGuardado += $s;
+        $partidasGuardadas[] = [
+            'id_partida' => (int)$r['id_partida'],
+            'tipo_partida' => $r['tipo_partida'],
+            'id_mica' => (int)$r['id_mica'],
+            'descripcion' => $r['descripcion'],
+            'cantidad' => $c,
+            'precio_unitario' => $pu,
+            'descuento_porcentaje' => $d,
+            'subtotal' => round($s, 2),
+            'fecha_input' => !empty($r['fecha_partida']) ? date('Y-m-d\TH:i', strtotime($r['fecha_partida'])) : date('Y-m-d\TH:i'),
+            'fecha_display' => !empty($r['fecha_partida']) ? date('d/m/y H:i', strtotime($r['fecha_partida'])) : '-'
+        ];
+    }
+    $resAb = $conn->query("SELECT SUM(monto) as total_abonos FROM abonos WHERE id_nota = $idNota");
+    $totalAbonosActual = (float)($resAb->fetch_assoc()['total_abonos'] ?? 0);
+
+    $stocks = [];
+    $resStAll = $conn->query("SELECT id_mica, stock_actual FROM micas");
+    while ($st = $resStAll->fetch_assoc()) {
+        $stocks[(int)$st['id_mica']] = (int)$st['stock_actual'];
+    }
+
+    echo json_encode([
+        'ok' => true,
+        'partidas' => $partidasGuardadas,
+        'total_guardado' => round($totalGuardado, 2),
+        'total_abonos' => round($totalAbonosActual, 2),
+        'stocks' => $stocks
+    ]);
+    exit;
+}
+
+include 'header.php';
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    // Procesamiento de Estado de Nota
+    // Procesamiento de Estado de Nota (fallback no-AJAX)
     if (isset($_POST['update_estatus']) && $esAdmin) {
         $nuevoEstatus = $_POST['estatus'];
         $conn->query("UPDATE notas SET estatus = '$nuevoEstatus' WHERE id_nota = $idNota");
@@ -109,67 +274,98 @@ $resAbonos = $conn->query("SELECT SUM(monto) as total_abonos FROM abonos WHERE i
 $totalAbonos = $resAbonos->fetch_assoc()['total_abonos'] ?? 0;
 $saldoPendiente = $totalVenta - $totalAbonos;
 ?>
-<div class="row g-4">
-    <div class="col-md-8">
-        <div class="card p-4 shadow-sm">
-            <h3 class="mb-4">Nota #<?php echo $idNota; ?> <small class="text-muted">| Cliente: <?php echo $clienteLabel; ?></small></h3>
-            <table class="table table-hover align-middle" id="tablaPartidas">
-        <thead>
-            <tr>
-                <th onclick="sortTable(0)">Tipo</th>
-                <th onclick="sortTable(1)">Descripción</th>
-                <th class="text-center">Cant.</th>
-                <th>P. Unitario</th>
-                <th class="text-center">Desc. %</th>
-                <th>Subtotal</th>
-                <th>Fecha</th>
-                <th>Acción</th>
-            </tr>
-        </thead>
-        <tbody>
-            <?php
-            $partidas = $conn->query("SELECT * FROM partidas WHERE id_nota = $idNota ORDER BY id_partida ASC");
-                    while($row = $partidas->fetch_assoc()) {
-                        $cant = (int)$row['cantidad'];
-                        $pUnit = (float)$row['precio_unitario'];
-                        $desc = (float)($row['descuento_porcentaje'] ?? 0);
-                        $sub = (float)($row['subtotal'] > 0 ? $row['subtotal'] : ($cant * $pUnit * (1 - ($desc / 100))));
-                        echo "<tr>";
-                        echo "<td><span class='badge " . ($row['tipo_partida'] === 'mica' ? 'bg-primary' : 'bg-secondary') . "'>{$row['tipo_partida']}</span></td>";
-                        echo "<td><strong>{$row['descripcion']}</strong></td>";
-                        echo "<td class='text-center fw-bold'>{$cant}</td>";
-                        echo "<td>$".number_format($pUnit, 2)."</td>";
-                        echo "<td class='text-center text-danger'>" . ($desc > 0 ? number_format($desc, 1)."%" : "0%") . "</td>";
-                        echo "<td class='fw-bold text-success'>$".number_format($sub, 2)."</td>";
-                        $fVal = !empty($row['fecha_partida']) ? date('Y-m-d\TH:i', strtotime($row['fecha_partida'])) : '';
-                        $fDisp = !empty($row['fecha_partida']) ? date('d/m/Y H:i', strtotime($row['fecha_partida'])) : '-';
-                        echo "<td>";
-                        echo "<form method='POST' class='d-flex align-items-center gap-1 m-0'>";
-                        echo "<input type='hidden' name='id_partida' value='{$row['id_partida']}'>";
-                        echo "<input type='datetime-local' name='fecha_partida' value='{$fVal}' class='form-control form-control-sm' style='max-width:175px; font-size:0.8rem;'>";
-                        echo "<button type='submit' name='update_fecha_partida' class='btn btn-sm btn-outline-secondary' title='Guardar fecha' style='padding: 2px 6px;'>✓</button>";
-                        echo "</form>";
-                        echo "</td>";
-                        echo "<td>";
-                        if($esAdmin) {
-                            echo '<form method="POST" onsubmit="return confirm(\'¿Eliminar partida?\');"><input type="hidden" name="id_partida" value="'.$row['id_partida'].'"><button type="submit" name="del_partida" class="btn btn-sm btn-outline-danger">x</button></form>';
-                        }
-                        echo "</td></tr>";
-                    }
-            ?>
-        </tbody>
-    </table>
+<style>
+    @media (max-width: 767.98px) {
+        .tabla-responsiva-optica th, .tabla-responsiva-optica td { font-size: 0.85rem; padding: 0.45rem 0.35rem; }
+        .input-movil { min-height: 36px; font-size: 0.9rem !important; }
+    }
+    .fila-pendiente { background-color: #fffbeb !important; }
+</style>
+<!-- Encabezado compacto de la Nota al inicio -->
+<div class="card px-3 py-2 shadow-sm mb-3 bg-white border-start border-4 border-primary">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="d-flex align-items-center flex-wrap gap-2">
+            <span class="fw-bold fs-6 text-primary">Nota #<?php echo $idNota; ?></span>
+            <span class="text-muted small">|</span>
+            <span class="fw-semibold small text-dark">Cliente: <?php echo $clienteLabel; ?></span>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <span class="badge bg-info text-dark" id="badgeEstatusNota">Estatus: <?php echo ucfirst(htmlspecialchars($nota['estatus'])); ?></span>
+        </div>
+    </div>
+</div>
+
+<div id="alertaFlotante" class="alert d-none shadow-sm mb-3 py-2 small" role="alert"></div>
+<div class="row g-3 g-md-4">
+    <div class="col-lg-8 order-2 order-lg-1">
+        <!-- Carrito temporal de partidas por guardar -->
+        <div class="card p-3 p-md-4 shadow-sm mb-3 border-warning" id="cardPendientes" style="display:none;">
+            <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+                <h5 class="mb-0 text-warning-emphasis fw-bold">🛒 Partidas por Guardar (<span id="countPendientes">0</span>)</h5>
+                <div class="d-flex gap-2">
+                    <button type="button" id="btnLimpiarPendientes" class="btn btn-sm btn-outline-secondary">Vaciar</button>
+                    <button type="button" id="btnGuardarPartidas" class="btn btn-success fw-bold px-3">💾 Guardar Partidas</button>
+                </div>
+            </div>
+            <p class="small text-muted mb-2">Puedes editar cantidad, precio, descuento o eliminar partidas antes de guardarlas definitivamente.</p>
+            <div class="table-responsive">
+                <table class="table table-sm table-bordered align-middle tabla-responsiva-optica mb-0" id="tablaPendientes">
+                    <thead class="table-warning">
+                        <tr>
+                            <th>Tipo</th>
+                            <th style="min-width:150px;">Descripción</th>
+                            <th class="text-center" style="width:75px;">Cant.</th>
+                            <th style="width:105px;">P. Unit ($)</th>
+                            <th class="text-center" style="width:85px;">Desc %</th>
+                            <th class="text-end">Subtotal</th>
+                            <th style="width:155px;">Fecha</th>
+                            <th class="text-center" style="width:50px;">Quitar</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tbodyPendientes"></tbody>
+                    <tfoot>
+                        <tr class="table-light fw-bold">
+                            <td colspan="5" class="text-end">Subtotal en Captura:</td>
+                            <td class="text-end text-primary" id="subtotalPendientesLabel">$0.00</td>
+                            <td colspan="2"></td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+
+        <!-- Partidas ya guardadas en la nota -->
+        <div class="card p-3 p-md-4 shadow-sm">
+            <h6 class="fw-bold text-secondary mb-2">📋 Partidas Guardadas en la Nota</h6>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle tabla-responsiva-optica mb-0" id="tablaPartidas">
+                    <thead class="table-light">
+                        <tr>
+                            <th onclick="sortTable(0)" style="cursor:pointer;">Tipo</th>
+                            <th onclick="sortTable(1)" style="cursor:pointer; min-width:150px;">Descripción</th>
+                            <th class="text-center">Cant.</th>
+                            <th>P. Unitario</th>
+                            <th class="text-center">Desc. %</th>
+                            <th class="text-end">Subtotal</th>
+                            <th>Fecha</th>
+                            <?php if($esAdmin): ?><th class="text-center">Acción (Admin)</th><?php endif; ?>
+                        </tr>
+                    </thead>
+                    <tbody id="tbodyGuardadas"></tbody>
+                </table>
+            </div>
         </div>
     </div>
 
-    <div class="col-md-4">
-        <div class="card p-4 shadow-sm mb-3 border-primary">
-            <h5 class="text-primary fw-bold">👓 Agregar Mica (Producto Principal)</h5>
-            <form method="POST" id="formMicaNota">
-                <label class="small text-muted mb-1">Mica (Marca | Tratamiento | Graduación y Stock):</label>
+    <div class="col-lg-4 order-1 order-lg-2">
+        <div class="card p-3 p-md-4 shadow-sm mb-3 border-primary">
+            <h5 class="text-primary fw-bold mb-2">👓 Agregar Mica</h5>
+            <form id="formMicaNota" onsubmit="return false;">
+                <label class="small text-muted mb-1">Mica (Marca | Tratamiento | Graduación | Stock):</label>
                 <select name="id_mica" id="selMica" class="select-filtrable form-select" required>
                     <option value="">Seleccione mica...</option>
                     <?php
+                    $micasCatalogo = [];
                     $m = $conn->query("SELECT m.*, mar.nombre as marca, t.nombre as tratamiento, g.esf, g.cil, g.eje, g.adi as grad_adi
                                        FROM micas m
                                        JOIN marcas mar ON m.id_marca = mar.id_marca
@@ -180,13 +376,23 @@ $saldoPendiente = $totalVenta - $totalAbonos;
                     while($r = $m->fetch_assoc()) {
                         $adiVal = ((float)$r['adi'] != 0.00) ? $r['adi'] : $r['grad_adi'];
                         $grad = formatoGrad($r['esf'], $r['cil'], $r['eje'], $adiVal);
-                        // Formato: Marca | Tratamiento | Graduación y Stock
-                        $label = "{$r['marca']} | {$r['tratamiento']} | {$grad} (Stock: {$r['stock_actual']})";
+                        $baseLabel = "{$r['marca']} | {$r['tratamiento']} | {$grad}";
+                        $descPartida = "{$grad} | {$r['marca']} | {$r['tratamiento']}";
                         $pUnit = (float)($r['precio_venta'] > 0 ? $r['precio_venta'] : 0.00);
-                        echo "<option value='{$r['id_mica']}' data-precio='{$pUnit}'>$label</option>";
+                        $st = (int)$r['stock_actual'];
+                        $idM = (int)$r['id_mica'];
+                        $micasCatalogo[$idM] = [
+                            'id_mica' => $idM,
+                            'base_label' => $baseLabel,
+                            'desc_partida' => $descPartida,
+                            'precio' => $pUnit,
+                            'stock_db' => $st
+                        ];
+                        echo "<option value='{$idM}' data-precio='{$pUnit}' data-base='" . htmlspecialchars($baseLabel, ENT_QUOTES) . "' data-desc='" . htmlspecialchars($descPartida, ENT_QUOTES) . "'>{$baseLabel} (Stock: {$st})</option>";
                     }
                     ?>
                 </select>
+                <div class="small mt-1 text-end" id="infoStockDisponible"></div>
 
                 <div class="row mt-3 g-2">
                     <div class="col-4">
@@ -214,49 +420,30 @@ $saldoPendiente = $totalVenta - $totalAbonos;
                 </div>
 
                 <div class="mt-3">
-                    <button type="submit" name="add_mica" class="btn btn-primary w-100 fw-bold">+ Agregar Mica</button>
+                    <button type="button" id="btnAgregarMicaLista" class="btn btn-primary w-100 fw-bold">+ Agregar a Lista por Guardar</button>
                 </div>
             </form>
         </div>
 
-        <form method="POST" class="card p-3 mb-3">
-            <label>Estado de Nota:</label>
-            <select name="estatus" class="form-select">
-                <option value="abierta" <?php echo $nota['estatus'] == 'abierta' ? 'selected' : ''; ?>>Abierta</option>
-                <option value="cerrada" <?php echo $nota['estatus'] == 'cerrada' ? 'selected' : ''; ?>>Cerrada</option>
-                <option value="cancelada" <?php echo $nota['estatus'] == 'cancelada' ? 'selected' : ''; ?>>Cancelada</option>
-        </select>
-            <button type="submit" name="update_estatus" class="btn btn-warning mt-2">Actualizar Estado</button>
-    </form>
-
-        <div class="card p-4 shadow-sm mb-3">
-            <h5>Resumen</h5>
-            <p>Total: $<?php echo number_format($totalVenta, 2); ?></p>
-            <p>Pagado: $<?php echo number_format($totalAbonos, 2); ?></p>
-            <h4 class="text-primary">Saldo: $<?php echo number_format($saldoPendiente, 2); ?></h4>
-        </div>
-
-        <div class="card p-4 shadow-sm mb-3">
-            <h5>Registrar Abono</h5>
-            <form method="POST" class="d-flex gap-2">
-                <input type="number" name="monto" class="form-control" step="0.01" required>
-                <button type="submit" name="add_abono" class="btn btn-success">Pagar</button>
-    </form>
-        </div>
-
-        <div class="card p-4 shadow-sm mb-3">
-            <h5>Agregar Servicio</h5>
-            <form method="POST" class="d-flex flex-column gap-2" id="formServicioNota">
-                <select name="tipo_servicio" class="form-select">
+        <div class="card p-3 p-md-4 shadow-sm mb-3">
+            <h5 class="fw-bold mb-2">🔧 Agregar Servicio</h5>
+            <form class="d-flex flex-column gap-2" id="formServicioNota" onsubmit="return false;">
+                <select name="tipo_servicio" id="selTipoServicio" class="form-select">
                     <option value="Bisel">Bisel</option><option value="Reparacion">Reparación</option>
                     <option value="Taladro">Taladro</option><option value="Facetado">Facetado</option>
                     <option value="Ranurado">Ranurado</option>
                 </select>
                 <div class="row g-2">
-                    <div class="col-6">
-                        <label class="small text-muted">Precio ($):</label>
+                    <div class="col-4">
+                        <label class="small text-muted">Cantidad:</label>
+                        <input type="number" name="cantidad_servicio" id="servCantidad" class="form-control text-center" value="1" min="1" required>
+                    </div>
+                    <div class="col-8">
+                        <label class="small text-muted">Precio Unitario ($):</label>
                         <input type="number" name="precio" id="servPrecio" class="form-control text-end" step="0.01" placeholder="Precio" value="0.00" required>
                     </div>
+                </div>
+                <div class="row g-2">
                     <div class="col-6">
                         <label class="small text-muted">Desc (%):</label>
                         <div class="input-group">
@@ -264,56 +451,487 @@ $saldoPendiente = $totalVenta - $totalAbonos;
                             <span class="input-group-text">%</span>
                         </div>
                     </div>
+                    <div class="col-6">
+                        <label class="small text-muted">Precio Final ($):</label>
+                        <input type="text" id="servPrecioFinal" class="form-control text-end fw-bold text-success bg-light" value="$0.00" readonly>
+                    </div>
                 </div>
-                <div class="d-flex justify-content-between align-items-center mt-1">
-                    <span class="small text-muted">Precio Final:</span>
-                    <strong id="servPrecioFinal" class="text-success">$0.00</strong>
-                </div>
-                <button type="submit" name="add_servicio" class="btn btn-warning mt-2">Agregar Servicio</button>
+                <button type="button" id="btnAgregarServLista" class="btn btn-warning fw-bold mt-1">+ Agregar Servicio a Lista</button>
             </form>
         </div>
+
+        <div class="card p-3 p-md-4 shadow-sm mb-3 border-success">
+            <h5 class="fw-bold mb-2">📊 Resumen en Tiempo Real</h5>
+            <div class="d-flex justify-content-between small text-muted mb-1">
+                <span>Guardado en Nota:</span>
+                <span id="resTotalGuardado">$<?php echo number_format($totalVenta, 2); ?></span>
+            </div>
+            <div class="d-flex justify-content-between small text-warning-emphasis mb-1" id="rowResumenPendiente" style="display:none;">
+                <span>+ Por Guardar (en lista):</span>
+                <span id="resTotalPendiente">$0.00</span>
+            </div>
+            <div class="d-flex justify-content-between fw-bold border-top pt-1 mb-1">
+                <span>Total Proyectado:</span>
+                <span id="resTotalProyectado">$<?php echo number_format($totalVenta, 2); ?></span>
+            </div>
+            <div class="d-flex justify-content-between text-success mb-2">
+                <span>Pagado (Abonos):</span>
+                <span id="resTotalPagado">$<?php echo number_format($totalAbonos, 2); ?></span>
+            </div>
+            <div class="d-flex justify-content-between align-items-center bg-light p-2 rounded">
+                <span class="fw-bold">Saldo Pendiente:</span>
+                <h4 class="text-primary mb-0 fw-bold" id="resSaldoPendiente">$<?php echo number_format($saldoPendiente, 2); ?></h4>
+            </div>
+        </div>
+
+        <div class="card p-3 p-md-4 shadow-sm mb-3">
+            <h5 class="fw-bold mb-2">💵 Registrar Abono</h5>
+            <form id="formAbonoAjax" class="d-flex gap-2" onsubmit="return false;">
+                <input type="number" name="monto" id="inputMontoAbono" class="form-control" step="0.01" min="0.01" placeholder="Monto $" required>
+                <button type="submit" class="btn btn-success fw-bold px-3">Pagar</button>
+            </form>
+        </div>
+
+        <?php if($esAdmin): ?>
+        <form id="formEstatusAjax" class="card p-3 shadow-sm mb-3" onsubmit="return false;">
+            <label class="fw-bold small mb-1">Estado de Nota (Admin):</label>
+            <div class="d-flex gap-2">
+                <select name="estatus" id="selEstatusNota" class="form-select">
+                    <option value="abierta" <?php echo $nota['estatus'] == 'abierta' ? 'selected' : ''; ?>>Abierta</option>
+                    <option value="cerrada" <?php echo $nota['estatus'] == 'cerrada' ? 'selected' : ''; ?>>Cerrada</option>
+                    <option value="cancelada" <?php echo $nota['estatus'] == 'cancelada' ? 'selected' : ''; ?>>Cancelada</option>
+                </select>
+                <button type="submit" class="btn btn-warning fw-bold">Guardar</button>
+            </div>
+        </form>
+        <?php endif; ?>
     </div>
 </div>
+<?php
+$partidasInit = [];
+$resPInit = $conn->query("SELECT * FROM partidas WHERE id_nota = $idNota ORDER BY id_partida ASC");
+while ($r = $resPInit->fetch_assoc()) {
+    $c = (int)$r['cantidad'];
+    $pu = (float)$r['precio_unitario'];
+    $d = (float)($r['descuento_porcentaje'] ?? 0);
+    $s = (float)($r['subtotal'] > 0 ? $r['subtotal'] : ($c * $pu * (1 - ($d / 100))));
+    $partidasInit[] = [
+        'id_partida' => (int)$r['id_partida'],
+        'tipo_partida' => $r['tipo_partida'],
+        'id_mica' => (int)$r['id_mica'],
+        'descripcion' => $r['descripcion'],
+        'cantidad' => $c,
+        'precio_unitario' => $pu,
+        'descuento_porcentaje' => $d,
+        'subtotal' => round($s, 2),
+        'fecha_input' => !empty($r['fecha_partida']) ? date('Y-m-d\TH:i', strtotime($r['fecha_partida'])) : date('Y-m-d\TH:i'),
+        'fecha_display' => !empty($r['fecha_partida']) ? date('d/m/y H:i', strtotime($r['fecha_partida'])) : '-'
+    ];
+}
+?>
 <script>
+var ES_ADMIN = <?php echo $esAdmin ? 'true' : 'false'; ?>;
+var ID_NOTA = <?php echo (int)$idNota; ?>;
+var CATALOGO_MICAS = <?php echo json_encode($micasCatalogo ?? []); ?>;
+var PARTIDAS_GUARDADAS = <?php echo json_encode($partidasInit); ?>;
+var TOTAL_GUARDADO = <?php echo round((float)$totalVenta, 2); ?>;
+var TOTAL_ABONOS = <?php echo round((float)$totalAbonos, 2); ?>;
+var PARTIDAS_PENDIENTES = [];
+
+function fmtMoney(n) {
+    return '$' + (parseFloat(n) || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+
+function ahoraInputLocal() {
+    var d = new Date();
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 16);
+}
+
+function mostrarAlerta(msg, tipo) {
+    var $a = $('#alertaFlotante');
+    $a.removeClass('d-none alert-success alert-danger alert-warning').addClass('alert-' + (tipo || 'success')).html(msg);
+    setTimeout(function() { $a.addClass('d-none'); }, 4000);
+}
+
+function stockDisponibleMica(idMica, excludeIdx) {
+    if (!CATALOGO_MICAS[idMica]) return 0;
+    var base = parseInt(CATALOGO_MICAS[idMica].stock_db, 10) || 0;
+    var usado = 0;
+    for (var i = 0; i < PARTIDAS_PENDIENTES.length; i++) {
+        if (excludeIdx !== undefined && i === excludeIdx) continue;
+        if (PARTIDAS_PENDIENTES[i].tipo_partida === 'mica' && parseInt(PARTIDAS_PENDIENTES[i].id_mica, 10) === parseInt(idMica, 10)) {
+            usado += (parseInt(PARTIDAS_PENDIENTES[i].cantidad, 10) || 0);
+        }
+    }
+    return Math.max(0, base - usado);
+}
+
+function actualizarEtiquetasStockSelect() {
+    $('#selMica option').each(function() {
+        var val = parseInt($(this).val(), 10);
+        if (val && CATALOGO_MICAS[val]) {
+            var disp = stockDisponibleMica(val);
+            $(this).text(CATALOGO_MICAS[val].base_label + ' (Stock disp: ' + disp + ')');
+            $(this).prop('disabled', disp <= 0);
+        }
+    });
+    if ($('#selMica').hasClass('select2-hidden-accessible')) {
+        $('#selMica').trigger('change.select2');
+    }
+    var selVal = parseInt($('#selMica').val(), 10);
+    if (selVal && CATALOGO_MICAS[selVal]) {
+        var d = stockDisponibleMica(selVal);
+        $('#infoStockDisponible').html('<span class="badge ' + (d > 0 ? 'bg-info text-dark' : 'bg-danger') + '">Disponible considerando lista: ' + d + '</span>');
+    } else {
+        $('#infoStockDisponible').html('');
+    }
+}
+
+function actualizarResumenVivo() {
+    var totalPend = 0;
+    for (var i = 0; i < PARTIDAS_PENDIENTES.length; i++) {
+        var it = PARTIDAS_PENDIENTES[i];
+        var sub = (parseFloat(it.cantidad) || 0) * (parseFloat(it.precio_unitario) || 0) * (1 - ((parseFloat(it.descuento_porcentaje) || 0) / 100));
+        it.subtotal = Math.round(sub * 100) / 100;
+        totalPend += it.subtotal;
+    }
+    var proyectado = TOTAL_GUARDADO + totalPend;
+    var saldo = proyectado - TOTAL_ABONOS;
+
+    $('#resTotalGuardado').text(fmtMoney(TOTAL_GUARDADO));
+    if (PARTIDAS_PENDIENTES.length > 0) {
+        $('#rowResumenPendiente').show();
+        $('#resTotalPendiente').text(fmtMoney(totalPend));
+    } else {
+        $('#rowResumenPendiente').hide();
+    }
+    $('#resTotalProyectado').text(fmtMoney(proyectado));
+    $('#resTotalPagado').text(fmtMoney(TOTAL_ABONOS));
+    $('#resSaldoPendiente').text(fmtMoney(saldo));
+    $('#subtotalPendientesLabel').text(fmtMoney(totalPend));
+}
+
+function renderPendientes() {
+    var $tb = $('#tbodyPendientes');
+    $tb.empty();
+    if (PARTIDAS_PENDIENTES.length === 0) {
+        $('#cardPendientes').hide();
+        actualizarResumenVivo();
+        actualizarEtiquetasStockSelect();
+        return;
+    }
+    $('#cardPendientes').show();
+    $('#countPendientes').text(PARTIDAS_PENDIENTES.length);
+
+    for (var i = 0; i < PARTIDAS_PENDIENTES.length; i++) {
+        var it = PARTIDAS_PENDIENTES[i];
+        var sub = (parseFloat(it.cantidad) || 0) * (parseFloat(it.precio_unitario) || 0) * (1 - ((parseFloat(it.descuento_porcentaje) || 0) / 100));
+        it.subtotal = Math.round(sub * 100) / 100;
+        var badgeClass = it.tipo_partida === 'mica' ? 'bg-primary' : 'bg-secondary';
+        var tr = '<tr class="fila-pendiente" data-idx="' + i + '">' +
+            '<td><span class="badge ' + badgeClass + '">' + it.tipo_partida + '</span></td>' +
+            '<td><strong>' + $('<div>').text(it.descripcion).html() + '</strong></td>' +
+            '<td><input type="number" min="1" class="form-control form-control-sm text-center input-movil pend-cant" data-idx="' + i + '" value="' + it.cantidad + '"></td>' +
+            '<td><input type="number" step="0.01" min="0" class="form-control form-control-sm text-end input-movil pend-precio" data-idx="' + i + '" value="' + parseFloat(it.precio_unitario).toFixed(2) + '"></td>' +
+            '<td><input type="number" step="1" min="0" max="100" class="form-control form-control-sm text-center input-movil pend-desc" data-idx="' + i + '" value="' + parseFloat(it.descuento_porcentaje) + '"></td>' +
+            '<td class="text-end fw-bold text-success pend-sub-cell">' + fmtMoney(it.subtotal) + '</td>' +
+            '<td><input type="datetime-local" class="form-control form-control-sm input-movil pend-fecha" data-idx="' + i + '" value="' + it.fecha_partida + '"></td>' +
+            '<td class="text-center"><button type="button" class="btn btn-sm btn-outline-danger btn-quitar-pend" data-idx="' + i + '" title="Quitar">✕</button></td>' +
+            '</tr>';
+        $tb.append(tr);
+    }
+    actualizarResumenVivo();
+    actualizarEtiquetasStockSelect();
+}
+
+function renderGuardadas() {
+    var $tb = $('#tbodyGuardadas');
+    $tb.empty();
+    if (PARTIDAS_GUARDADAS.length === 0) {
+        var cols = ES_ADMIN ? 8 : 7;
+        $tb.append('<tr><td colspan="' + cols + '" class="text-center text-muted py-3">No hay partidas guardadas en esta nota.</td></tr>');
+        return;
+    }
+    for (var i = 0; i < PARTIDAS_GUARDADAS.length; i++) {
+        var r = PARTIDAS_GUARDADAS[i];
+        var badgeClass = r.tipo_partida === 'mica' ? 'bg-primary' : 'bg-secondary';
+        if (ES_ADMIN) {
+            var trAdmin = '<tr data-id="' + r.id_partida + '">' +
+                '<td><span class="badge ' + badgeClass + '">' + r.tipo_partida + '</span></td>' +
+                '<td><strong>' + $('<div>').text(r.descripcion).html() + '</strong></td>' +
+                '<td style="width:75px;"><input type="number" min="1" class="form-control form-control-sm text-center input-movil adm-cant" value="' + r.cantidad + '"></td>' +
+                '<td style="width:105px;"><input type="number" step="0.01" min="0" class="form-control form-control-sm text-end input-movil adm-precio" value="' + parseFloat(r.precio_unitario).toFixed(2) + '"></td>' +
+                '<td style="width:80px;"><input type="number" step="1" min="0" max="100" class="form-control form-control-sm text-center input-movil adm-desc" value="' + parseFloat(r.descuento_porcentaje) + '"></td>' +
+                '<td class="text-end fw-bold text-success">' + fmtMoney(r.subtotal) + '</td>' +
+                '<td style="width:155px;"><input type="datetime-local" class="form-control form-control-sm input-movil adm-fecha" value="' + r.fecha_input + '"></td>' +
+                '<td class="text-center text-nowrap">' +
+                    '<button type="button" class="btn btn-sm btn-outline-success me-1 btn-adm-save" data-id="' + r.id_partida + '" title="Guardar cambios">✓</button>' +
+                    '<button type="button" class="btn btn-sm btn-outline-danger btn-adm-del" data-id="' + r.id_partida + '" title="Eliminar partida">✕</button>' +
+                '</td></tr>';
+            $tb.append(trAdmin);
+        } else {
+            var trUser = '<tr>' +
+                '<td><span class="badge ' + badgeClass + '">' + r.tipo_partida + '</span></td>' +
+                '<td><strong>' + $('<div>').text(r.descripcion).html() + '</strong></td>' +
+                '<td class="text-center fw-bold">' + r.cantidad + '</td>' +
+                '<td>' + fmtMoney(r.precio_unitario) + '</td>' +
+                '<td class="text-center text-danger">' + (r.descuento_porcentaje > 0 ? parseFloat(r.descuento_porcentaje).toFixed(1) + '%' : '0%') + '</td>' +
+                '<td class="text-end fw-bold text-success">' + fmtMoney(r.subtotal) + '</td>' +
+                '<td class="small text-muted">' + r.fecha_display + '</td>' +
+                '</tr>';
+            $tb.append(trUser);
+        }
+    }
+}
+
+function sincronizarRespuestaServidor(res) {
+    if (res.partidas) PARTIDAS_GUARDADAS = res.partidas;
+    if (typeof res.total_guardado !== 'undefined') TOTAL_GUARDADO = parseFloat(res.total_guardado) || 0;
+    if (typeof res.total_abonos !== 'undefined') TOTAL_ABONOS = parseFloat(res.total_abonos) || 0;
+    if (res.stocks) {
+        for (var idM in res.stocks) {
+            if (CATALOGO_MICAS[idM]) {
+                CATALOGO_MICAS[idM].stock_db = parseInt(res.stocks[idM], 10) || 0;
+            }
+        }
+    }
+    renderGuardadas();
+    renderPendientes();
+}
+
 $(document).ready(function() {
+    renderGuardadas();
+    renderPendientes();
+
     function recalcularMica() {
         var cant = parseFloat($('#micaCantidad').val()) || 0;
         var pUnit = parseFloat($('#micaPrecio').val()) || 0;
         var descPorc = parseFloat($('#micaDescuento').val()) || 0;
-
         if (descPorc < 0) descPorc = 0;
         if (descPorc > 100) descPorc = 100;
-
-        var totalBruto = cant * pUnit;
-        var totalFinal = totalBruto * (1 - (descPorc / 100));
+        var totalFinal = cant * pUnit * (1 - (descPorc / 100));
         $('#micaPrecioFinal').val('$' + totalFinal.toFixed(2));
     }
 
     function recalcularServicio() {
+        var cant = parseFloat($('#servCantidad').val()) || 0;
         var precio = parseFloat($('#servPrecio').val()) || 0;
         var descPorc = parseFloat($('#servDescuento').val()) || 0;
-
         if (descPorc < 0) descPorc = 0;
         if (descPorc > 100) descPorc = 100;
-
-        var finalServ = precio * (1 - (descPorc / 100));
-        $('#servPrecioFinal').text('$' + finalServ.toFixed(2));
+        var finalServ = cant * precio * (1 - (descPorc / 100));
+        $('#servPrecioFinal').val('$' + finalServ.toFixed(2));
     }
 
-    // Al seleccionar una mica, cargar su precio de catálogo
     $('#selMica').on('change', function() {
-        var p = $(this).find(':selected').data('precio');
-        if (typeof p !== 'undefined') {
-            $('#micaPrecio').val(parseFloat(p).toFixed(2));
+        var val = parseInt($(this).val(), 10);
+        if (val && CATALOGO_MICAS[val]) {
+            $('#micaPrecio').val(parseFloat(CATALOGO_MICAS[val].precio).toFixed(2));
         }
+        actualizarEtiquetasStockSelect();
         recalcularMica();
     });
 
     $('#micaCantidad, #micaPrecio, #micaDescuento').on('input change keyup', recalcularMica);
-    $('#servPrecio, #servDescuento').on('input change keyup', recalcularServicio);
-
+    $('#servCantidad, #servPrecio, #servDescuento').on('input change keyup', recalcularServicio);
     recalcularMica();
     recalcularServicio();
+
+    // Agregar Mica al carrito temporal
+    $('#btnAgregarMicaLista').on('click', function() {
+        var idMica = parseInt($('#selMica').val(), 10);
+        if (!idMica || !CATALOGO_MICAS[idMica]) {
+            mostrarAlerta('Seleccione una mica válida.', 'warning');
+            return;
+        }
+        var cant = parseInt($('#micaCantidad').val(), 10) || 0;
+        var disp = stockDisponibleMica(idMica);
+        if (cant <= 0) {
+            mostrarAlerta('La cantidad debe ser mayor a 0.', 'warning');
+            return;
+        }
+        if (cant > disp) {
+            mostrarAlerta('Stock insuficiente considerando las partidas en lista. Disponible: ' + disp, 'danger');
+            return;
+        }
+        var pUnit = parseFloat($('#micaPrecio').val()) || 0;
+        var desc = Math.max(0, Math.min(100, parseFloat($('#micaDescuento').val()) || 0));
+
+        PARTIDAS_PENDIENTES.push({
+            tipo_partida: 'mica',
+            id_mica: idMica,
+            descripcion: CATALOGO_MICAS[idMica].desc_partida,
+            cantidad: cant,
+            precio_unitario: pUnit,
+            descuento_porcentaje: desc,
+            fecha_partida: ahoraInputLocal()
+        });
+
+        $('#micaCantidad').val(1);
+        $('#micaDescuento').val(0);
+        $('#selMica').val('').trigger('change');
+        renderPendientes();
+    });
+
+    // Agregar Servicio al carrito temporal
+    $('#btnAgregarServLista').on('click', function() {
+        var tipo = $('#selTipoServicio').val();
+        var cant = Math.max(1, parseInt($('#servCantidad').val(), 10) || 1);
+        var precio = parseFloat($('#servPrecio').val()) || 0;
+        var desc = Math.max(0, Math.min(100, parseFloat($('#servDescuento').val()) || 0));
+
+        PARTIDAS_PENDIENTES.push({
+            tipo_partida: tipo,
+            id_mica: 0,
+            descripcion: tipo,
+            cantidad: cant,
+            precio_unitario: precio,
+            descuento_porcentaje: desc,
+            fecha_partida: ahoraInputLocal()
+        });
+
+        $('#servCantidad').val('1');
+        $('#servPrecio').val('0.00');
+        $('#servDescuento').val('0');
+        recalcularServicio();
+        renderPendientes();
+    });
+
+    // Edición en vivo dentro de la tabla de partidas pendientes
+    $(document).on('input change', '.pend-cant, .pend-precio, .pend-desc, .pend-fecha', function() {
+        var idx = parseInt($(this).data('idx'), 10);
+        var item = PARTIDAS_PENDIENTES[idx];
+        if (!item) return;
+        var $tr = $(this).closest('tr');
+        var nCant = Math.max(1, parseInt($tr.find('.pend-cant').val(), 10) || 1);
+
+        if (item.tipo_partida === 'mica') {
+            var maxDisp = stockDisponibleMica(item.id_mica, idx);
+            if (nCant > maxDisp) {
+                nCant = maxDisp;
+                $tr.find('.pend-cant').val(nCant);
+                mostrarAlerta('Máximo stock disponible para esta mica: ' + maxDisp, 'warning');
+            }
+        }
+        var nPrecio = Math.max(0, parseFloat($tr.find('.pend-precio').val()) || 0);
+        var nDesc = Math.max(0, Math.min(100, parseFloat($tr.find('.pend-desc').val()) || 0));
+        var nFecha = $tr.find('.pend-fecha').val();
+
+        item.cantidad = nCant;
+        item.precio_unitario = nPrecio;
+        item.descuento_porcentaje = nDesc;
+        item.fecha_partida = nFecha;
+        item.subtotal = Math.round((nCant * nPrecio * (1 - (nDesc / 100))) * 100) / 100;
+
+        $tr.find('.pend-sub-cell').text(fmtMoney(item.subtotal));
+        actualizarResumenVivo();
+        actualizarEtiquetasStockSelect();
+    });
+
+    // Quitar partida pendiente
+    $(document).on('click', '.btn-quitar-pend', function() {
+        var idx = parseInt($(this).data('idx'), 10);
+        PARTIDAS_PENDIENTES.splice(idx, 1);
+        renderPendientes();
+    });
+
+    $('#btnLimpiarPendientes').on('click', function() {
+        if (confirm('¿Vaciar todas las partidas pendientes sin guardar?')) {
+            PARTIDAS_PENDIENTES = [];
+            renderPendientes();
+        }
+    });
+
+    // Guardar lote de partidas por AJAX
+    $('#btnGuardarPartidas').on('click', function() {
+        if (PARTIDAS_PENDIENTES.length === 0) return;
+        var $btn = $(this);
+        $btn.prop('disabled', true).text('Guardando...');
+        $.post('nota.php?id=' + ID_NOTA, {
+            ajax_action: 'save_batch',
+            items: JSON.stringify(PARTIDAS_PENDIENTES)
+        }, function(res) {
+            $btn.prop('disabled', false).html('💾 Guardar Partidas');
+            if (res && res.ok) {
+                PARTIDAS_PENDIENTES = [];
+                sincronizarRespuestaServidor(res);
+                mostrarAlerta('Partidas guardadas correctamente en la nota.', 'success');
+            } else {
+                mostrarAlerta((res && res.msg) ? res.msg : 'Error al guardar partidas.', 'danger');
+            }
+        }, 'json').fail(function() {
+            $btn.prop('disabled', false).html('💾 Guardar Partidas');
+            mostrarAlerta('Error de conexión al guardar.', 'danger');
+        });
+    });
+
+    // Acciones exclusivas de Administrador sobre partidas ya guardadas
+    $(document).on('click', '.btn-adm-save', function() {
+        var idP = $(this).data('id');
+        var $tr = $(this).closest('tr');
+        $.post('nota.php?id=' + ID_NOTA, {
+            ajax_action: 'admin_edit_saved',
+            id_partida: idP,
+            cantidad: $tr.find('.adm-cant').val(),
+            precio_unitario: $tr.find('.adm-precio').val(),
+            descuento_porcentaje: $tr.find('.adm-desc').val(),
+            fecha_partida: $tr.find('.adm-fecha').val()
+        }, function(res) {
+            if (res && res.ok) {
+                sincronizarRespuestaServidor(res);
+                mostrarAlerta('Partida actualizada.', 'success');
+            } else {
+                mostrarAlerta((res && res.msg) ? res.msg : 'Error al actualizar.', 'danger');
+            }
+        }, 'json');
+    });
+
+    $(document).on('click', '.btn-adm-del', function() {
+        if (!confirm('¿Eliminar esta partida guardada? Se devolverá el stock si es mica.')) return;
+        var idP = $(this).data('id');
+        $.post('nota.php?id=' + ID_NOTA, {
+            ajax_action: 'admin_del_saved',
+            id_partida: idP
+        }, function(res) {
+            if (res && res.ok) {
+                sincronizarRespuestaServidor(res);
+                mostrarAlerta('Partida eliminada.', 'success');
+            }
+        }, 'json');
+    });
+
+    // Registrar abono por AJAX
+    $('#formAbonoAjax').on('submit', function(e) {
+        e.preventDefault();
+        var monto = parseFloat($('#inputMontoAbono').val()) || 0;
+        if (monto <= 0) return;
+        $.post('nota.php?id=' + ID_NOTA, {
+            ajax_action: 'add_abono',
+            monto: monto
+        }, function(res) {
+            if (res && res.ok) {
+                $('#inputMontoAbono').val('');
+                sincronizarRespuestaServidor(res);
+                mostrarAlerta('Abono registrado correctamente.', 'success');
+            }
+        }, 'json');
+    });
+
+    // Actualizar estatus por AJAX
+    $('#formEstatusAjax').on('submit', function(e) {
+        e.preventDefault();
+        var est = $('#selEstatusNota').val();
+        $.post('nota.php?id=' + ID_NOTA, {
+            ajax_action: 'update_estatus',
+            estatus: est
+        }, function(res) {
+            if (res && res.ok) {
+                $('#badgeEstatusNota').text('Estatus: ' + est.charAt(0).toUpperCase() + est.slice(1));
+                mostrarAlerta('Estatus de la nota actualizado.', 'success');
+            }
+        }, 'json');
+    });
 });
 
 function sortTable(n) {
