@@ -3,7 +3,7 @@ require_once 'auth.php';
 require_once 'db.php';
 
 $idNota = isset($_GET['id']) ? (int)$_GET['id'] : 0;
-$esAdmin = (isset($_SESSION['rol']) && $_SESSION['rol'] === 'Administrador');
+$esAdmin = (isset($_SESSION['rol']) && in_array(strtolower($_SESSION['rol']), ['administrador', 'admin'], true));
 
 // Función de formato estricto sin eje: +0.00 / -0.00 Add +0.00
 function formatoGrad($e, $c, $ej, $a) {

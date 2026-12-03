@@ -30,6 +30,26 @@ $(document).ready(function() {
         }
     });
 
+    // Control global de inactividad de 10 minutos (600,000 ms) en cliente y respuestas AJAX
+    var idleTimer = null;
+    function resetIdleTimer() {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(function() {
+            window.location.href = 'login.php?timeout=1';
+        }, 600000);
+    }
+    $(document).on('mousemove keydown click touchstart scroll', resetIdleTimer);
+    resetIdleTimer();
+
+    $(document).ajaxSuccess(function(event, xhr) {
+        try {
+            var res = typeof xhr.responseJSON !== 'undefined' ? xhr.responseJSON : JSON.parse(xhr.responseText);
+            if (res && (res.status === 'timeout' || res.status === 'unauth') && res.redirect) {
+                window.location.href = res.redirect;
+            }
+        } catch (e) {}
+    });
+
     $(document).on('select2:open', function() {
         var searchField = document.querySelector('.select2-container--open .select2-search__field');
         if (searchField) {
