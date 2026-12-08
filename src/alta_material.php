@@ -48,110 +48,6 @@ if (isset($_POST['ajax_add_grad'])) {
     exit;
 }
 
-// Manejo AJAX para Guardar Lote de Códigos de Barras (agrupado / sumarizado)
-if (isset($_POST['ajax_lote_cb'])) {
-    header('Content-Type: application/json; charset=utf-8');
-    $lotesJson = isset($_POST['lotes']) ? $_POST['lotes'] : '[]';
-    $lotes = json_decode($lotesJson, true);
-    $ubicacion = isset($_POST['ubicacion']) && trim($_POST['ubicacion']) !== '' ? $conn->real_escape_string(trim($_POST['ubicacion'])) : 'Alm01';
-
-    if (!is_array($lotes) || empty($lotes)) {
-        exit(json_encode(['status' => 'error', 'message' => 'No hay lotes válidos para procesar.']));
-    }
-
-    $resultados = [];
-    $totalMicas = 0;
-
-    $conn->begin_transaction();
-    try {
-        foreach ($lotes as $item) {
-            $id_marca = (int)$item['id_marca'];
-            $id_material = (int)$item['id_material'];
-            $id_tratamiento = (int)$item['id_tratamiento'];
-            $vision = $conn->real_escape_string($item['vision']);
-            $serie = $conn->real_escape_string($item['serie']);
-            $esf = round(((float)$item['esf']) * 4) / 4;
-            $cil = -abs(round(((float)$item['cil']) * 4) / 4);
-            if (abs($cil) < 0.001) $cil = 0.00;
-            $adi = 0.00;
-            $cantidad = (int)$item['cantidad'];
-
-            if ($cantidad <= 0) continue;
-
-            // 1. Buscar o crear graduación
-            $stmtG = $conn->prepare("SELECT id_grad FROM graduaciones WHERE ABS(esf - ?) < 0.01 AND ABS(cil - ?) < 0.01 AND ABS(adi) < 0.01 LIMIT 1");
-            $stmtG->bind_param("dd", $esf, $cil);
-            $stmtG->execute();
-            $resG = $stmtG->get_result();
-            if ($rowG = $resG->fetch_assoc()) {
-                $id_grad = (int)$rowG['id_grad'];
-            } else {
-                $stmtInsG = $conn->prepare("INSERT INTO graduaciones (esf, cil, eje, adi) VALUES (?, ?, 0, 0.00)");
-                $stmtInsG->bind_param("dd", $esf, $cil);
-                $stmtInsG->execute();
-                $id_grad = (int)$stmtInsG->insert_id;
-            }
-
-            // 2. Verificar o insertar mica (UPSERT sumando stock)
-            $stmtCheck = $conn->prepare("SELECT id_mica, stock_actual FROM micas WHERE id_grad = ? AND id_marca = ? AND id_material = ? AND id_tratamiento = ? AND vision = ? AND serie = ? AND ubicacion = ? AND ABS(adi - ?) < 0.01 LIMIT 1");
-            $stmtCheck->bind_param("iiiisssd", $id_grad, $id_marca, $id_material, $id_tratamiento, $vision, $serie, $ubicacion, $adi);
-            $stmtCheck->execute();
-            $resCheck = $stmtCheck->get_result();
-
-            $esNuevo = false;
-            if ($row = $resCheck->fetch_assoc()) {
-                $id_mica = (int)$row['id_mica'];
-                $stockAnterior = (int)$row['stock_actual'];
-                $stockNuevo = $stockAnterior + $cantidad;
-                $stmtUp = $conn->prepare("UPDATE micas SET stock_actual = ? WHERE id_mica = ?");
-                $stmtUp->bind_param("ii", $stockNuevo, $id_mica);
-                $stmtUp->execute();
-            } else {
-                $esNuevo = true;
-                $stockAnterior = 0;
-                $stockNuevo = $cantidad;
-                $stmtIns = $conn->prepare("INSERT INTO micas (id_grad, id_marca, id_material, id_tratamiento, ubicacion, stock_actual, vision, serie, adi) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
-                $stmtIns->bind_param("iiiisissd", $id_grad, $id_marca, $id_material, $id_tratamiento, $ubicacion, $cantidad, $vision, $serie, $adi);
-                $stmtIns->execute();
-                $id_mica = (int)$stmtIns->insert_id;
-            }
-
-            // 3. Registrar en movimientos_inventario
-            $stmtMov = $conn->prepare("INSERT INTO movimientos_inventario (id_mica, tipo_movimiento, cantidad, stock_anterior, stock_nuevo, fecha, comentarios) VALUES (?, 'entrada', ?, ?, ?, NOW(), ?)");
-            $comentario = "Carga por lote CB (" . ($item['codigo_ejemplo'] ?? '') . ")";
-            $stmtMov->bind_param("iiiss", $id_mica, $cantidad, $stockAnterior, $stockNuevo, $comentario);
-            $stmtMov->execute();
-
-            $esfStr = ($esf >= 0 ? '+' : '-') . sprintf("%0.2f", abs($esf));
-            $cilStr = '-' . sprintf("%0.2f", abs($cil));
-            $gradText = "{$esfStr} / {$cilStr}";
-            $descripcionCompleta = "{$item['marca_nombre']} | {$serie} | {$gradText} | {$item['material_nombre']} | {$item['tratamiento_nombre']} | {$vision} | Ubic: {$ubicacion}";
-
-            $resultados[] = [
-                'id_mica' => $id_mica,
-                'descripcion' => $descripcionCompleta,
-                'cantidad' => $cantidad,
-                'stock_anterior' => $stockAnterior,
-                'stock_nuevo' => $stockNuevo,
-                'accion' => $esNuevo ? 'Nuevo Creado' : 'Stock Sumado',
-                'hora' => date('H:i:s')
-            ];
-            $totalMicas += $cantidad;
-        }
-        $conn->commit();
-        echo json_encode([
-            'status' => 'OK',
-            'total_grupos' => count($resultados),
-            'total_micas' => $totalMicas,
-            'items' => $resultados
-        ]);
-    } catch (Exception $e) {
-        $conn->rollback();
-        echo json_encode(['status' => 'error', 'message' => 'Error en BD: ' . $e->getMessage()]);
-    }
-    exit;
-}
-
 // Manejo AJAX para Guardar (UPSERT con suma de stock y bitácora)
 if (isset($_POST['ajax'])) {
     $id_grad = (int)$_POST['id_grad'];
@@ -351,9 +247,9 @@ include 'header.php';
 <div class="row g-4 mb-4">
     <div class="col-12">
         <div class="card p-4 shadow-sm border-primary">
-            <div class="d-flex justify-content-between align-items-center mb-2">
-                <h4 class="mb-0 text-primary">📊 Carga Automática por Lotes (Códigos de Barras)</h4>
-                <span class="badge bg-primary">VisionPlus: CR 1.49 | 1a Serie | Monofocal</span>
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <h4 class="mb-0 text-primary">📊 Carga Automática por Lotes (Códigos de Barras Multi-Marca)</h4>
+                <span class="badge bg-primary">Soporta: VisionPlus | Optiview | Seto | Julios | MiaVision</span>
             </div>
             <p class="text-muted small mb-3">Pega o escanea tu lista de códigos de barras (uno por renglón o separados por espacio). El sistema decodifica automáticamente Marca, Tratamiento y Graduación, sumariza las micas iguales en lotes y las sube al inventario en una sola operación.</p>
 
@@ -557,107 +453,20 @@ $(document).ready(function() {
     });
 
     // ============================================================
-    // DECODIFICADOR Y SUMARIZADOR DE LOTES POR CÓDIGO DE BARRAS
+    // SUMARIZADOR DE LOTES POR CÓDIGO DE BARRAS (USA MOTOR UNIVERSAL EN scripts.js + cb_lotes.php)
     // ============================================================
     var lotesSumarizadosCB = [];
 
-    // Mapeo exacto contra los IDs reales de la base de datos:
-    // marcas: 1 => VisionPlus
-    // materiales: 1 => CR 1.49
-    // tratamientos: 3 => AntiBlue (0020), 6 => Foto+Blue (0013)
-    // visiones: 'Monofocal', series: '1a'
-    var MAPA_PREFIJOS_CB = {
-        '0020': { id_marca: 1, marca_nombre: 'VisionPlus', id_material: 1, material_nombre: 'CR 1.49', id_tratamiento: 3, tratamiento_nombre: 'AntiBlue', vision: 'Monofocal', serie: '1a' },
-        '0013': { id_marca: 1, marca_nombre: 'VisionPlus', id_material: 1, material_nombre: 'CR 1.49', id_tratamiento: 6, tratamiento_nombre: 'Foto+Blue', vision: 'Monofocal', serie: '1a' }
-    };
-
-    function decodificarCodigoBarras(cbRaw) {
-        var cb = (cbRaw || '').trim();
-        if (!/^\d{10}$/.test(cb)) {
-            return { ok: false, error: 'Formato inválido (debe tener 10 dígitos): ' + cb };
-        }
-        var prefijo = cb.substring(0, 4);
-        var signoBloque = cb.substring(4, 6);
-        var idx = parseInt(cb.substring(6, 9), 10);
-        var digitoFinal = cb.substring(9, 10);
-
-        var infoBase = MAPA_PREFIJOS_CB[prefijo];
-        if (!infoBase) {
-            return { ok: false, error: 'Prefijo de marca/tratamiento desconocido (' + prefijo + ') en código: ' + cb };
-        }
-        if (digitoFinal !== '0') {
-            return { ok: false, error: 'Terminación no reconocida en código: ' + cb };
-        }
-
-        var esf = 0.00;
-        var cil = 0.00;
-
-        if (signoBloque === '10') {
-            // Esferas 0.00 y negativas
-            var pasosEsf = Math.floor(idx / 9);
-            var pasosCil = idx % 9;
-            esf = -(pasosEsf * 0.25);
-            cil = -(pasosCil * 0.25);
-        } else if (signoBloque === '14') {
-            // Esferas positivas (+0.25 en adelante, desplazado +1 en cilindro)
-            if (idx < 1) {
-                return { ok: false, error: 'Índice positivo fuera de rango en código: ' + cb };
-            }
-            var idxAdj = idx - 1;
-            var pasosEsfPos = Math.floor(idxAdj / 9) + 1;
-            var pasosCilPos = idxAdj % 9;
-            esf = +(pasosEsfPos * 0.25);
-            cil = -(pasosCilPos * 0.25);
-        } else {
-            return { ok: false, error: 'Bloque de signo desconocido (' + signoBloque + ') en código: ' + cb };
-        }
-
-        if (Math.abs(esf) < 0.001) esf = 0.00;
-        if (Math.abs(cil) < 0.001) cil = 0.00;
-
-        var esfStr = (esf >= 0 ? '+' : '-') + Math.abs(esf).toFixed(2);
-        var cilStr = '-' + Math.abs(cil).toFixed(2);
-
-        return {
-            ok: true,
-            codigo: cb,
-            id_marca: infoBase.id_marca,
-            marca_nombre: infoBase.marca_nombre,
-            id_material: infoBase.id_material,
-            material_nombre: infoBase.material_nombre,
-            id_tratamiento: infoBase.id_tratamiento,
-            tratamiento_nombre: infoBase.tratamiento_nombre,
-            vision: infoBase.vision,
-            serie: infoBase.serie,
-            esf: esf,
-            cil: cil,
-            esfStr: esfStr,
-            cilStr: cilStr,
-            gradLabel: esfStr + ' / ' + cilStr
-        };
-    }
-
     function procesarTextoCodigosBarras() {
         var rawText = $('#txtCodigosBarras').val() || '';
-        // Extraer cualquier token separado por salto de línea, espacio, coma o tabulador
-        var Lineas = rawText.split(/[\r\n,;\t ]+/);
-        var tokens = [];
-        for (var i = 0; i < Lineas.length; i++) {
-            var t = Lineas[i].trim();
-            // Si pegan una línea que tiene código y graduación al lado, tomamos solo códigos de 10 dígitos
-            if (/^\d{10}$/.test(t)) {
-                tokens.push(t);
-            } else if (t.length > 0 && !/^[+-]?\d+\.\d+$/.test(t)) {
-                tokens.push(t);
-            }
-        }
+        var tokens = typeof window.extraerTokensCB === 'function' ? window.extraerTokensCB(rawText) : [];
 
         var mapaGrupos = {};
         var errores = [];
         var totalValidos = 0;
 
         tokens.forEach(function(token) {
-            var res = decodificarCodigoBarras(token);
+            var res = window.decodificarCBUniversal(token);
             if (!res.ok) {
                 errores.push(res.error);
                 return;
@@ -676,6 +485,7 @@ $(document).ready(function() {
                     serie: res.serie,
                     esf: res.esf,
                     cil: res.cil,
+                    adi: res.adi || 0.00,
                     esfStr: res.esfStr,
                     cilStr: res.cilStr,
                     gradLabel: res.gradLabel,
@@ -687,14 +497,13 @@ $(document).ready(function() {
         });
 
         lotesSumarizadosCB = Object.values(mapaGrupos);
-        // Ordenar por Tratamiento, Esfera desc, Cilindro desc
         lotesSumarizadosCB.sort(function(a, b) {
+            if (a.marca_nombre !== b.marca_nombre) return a.marca_nombre.localeCompare(b.marca_nombre);
             if (a.tratamiento_nombre !== b.tratamiento_nombre) return a.tratamiento_nombre.localeCompare(b.tratamiento_nombre);
             if (b.esf !== a.esf) return b.esf - a.esf;
             return b.cil - a.cil;
         });
 
-        // Mostrar errores si hubo
         if (errores.length > 0) {
             $('#erroresCB').removeClass('d-none').html('⚠️ <strong>Códigos omitidos (' + errores.length + '):</strong><br>' + errores.slice(0, 5).join('<br>'));
         } else {
@@ -731,7 +540,6 @@ $(document).ready(function() {
         procesarTextoCodigosBarras();
     });
 
-    // También sumarizar en tiempo real al pegar o escribir
     $('#txtCodigosBarras').on('input paste', function() {
         setTimeout(procesarTextoCodigosBarras, 50);
     });
@@ -748,8 +556,9 @@ $(document).ready(function() {
         var ubicacionActual = $('select[name="ubicacion"]').val() || 'Alm01';
         $btn.prop('disabled', true).text('⏳ Guardando lotes...');
 
-        $.post('alta_material.php', {
-            ajax_lote_cb: 1,
+        $.post('cb_lotes.php', {
+            ajax_procesar_lote_cb: 1,
+            origen: 'alta',
             ubicacion: ubicacionActual,
             lotes: JSON.stringify(lotesSumarizadosCB)
         }, function(res) {

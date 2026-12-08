@@ -360,8 +360,16 @@ $saldoPendiente = $totalVenta - $totalAbonos;
     <div class="col-lg-4 order-1 order-lg-2">
         <div class="card p-3 p-md-4 shadow-sm mb-3 border-primary">
             <h5 class="text-primary fw-bold mb-2">👓 Agregar Mica</h5>
+            <div class="mb-3 p-2 bg-light border border-primary rounded">
+                <label class="small fw-bold text-primary mb-1">🔫 Escanear Código de Barras (Pistola):</label>
+                <div class="input-group input-group-sm">
+                    <input type="text" id="inpPistolaCB" class="form-control font-monospace" placeholder="Pistolea el sobre aquí y presiona Enter..." autocomplete="off">
+                    <button type="button" id="btnPistolaCB" class="btn btn-primary fw-bold">Agregar</button>
+                </div>
+                <div id="feedbackPistolaCB" class="small mt-1 d-none"></div>
+            </div>
             <form id="formMicaNota" onsubmit="return false;">
-                <label class="small text-muted mb-1">Mica (Marca | Tratamiento | Graduación | Stock):</label>
+                <label class="small text-muted mb-1">O selecciona manualmente (Marca | Tratamiento | Graduación | Stock):</label>
                 <select name="id_mica" id="selMica" class="select-filtrable form-select" required>
                     <option value="">Seleccione mica...</option>
                     <?php
@@ -381,8 +389,15 @@ $saldoPendiente = $totalVenta - $totalAbonos;
                         $pUnit = (float)($r['precio_tratamiento'] > 0 ? $r['precio_tratamiento'] : ($r['precio_venta'] ?? 0.00));
                         $st = (int)$r['stock_actual'];
                         $idM = (int)$r['id_mica'];
+                        $esfFmt = ((float)$r['esf'] >= 0 ? '+' : '-') . sprintf('%0.2f', abs((float)$r['esf']));
+                        $cilFmt = '-' . sprintf('%0.2f', abs((float)$r['cil']));
                         $micasCatalogo[$idM] = [
                             'id_mica' => $idM,
+                            'id_marca' => (int)$r['id_marca'],
+                            'id_material' => (int)$r['id_material'],
+                            'id_tratamiento' => (int)$r['id_tratamiento'],
+                            'esf_str' => $esfFmt,
+                            'cil_str' => $cilFmt,
                             'base_label' => $baseLabel,
                             'desc_partida' => $descPartida,
                             'precio' => $pUnit,
@@ -770,6 +785,101 @@ $(document).ready(function() {
     $('#servCantidad, #servPrecio, #servDescuento').on('input change keyup', recalcularServicio);
     recalcularMica();
     recalcularServicio();
+
+    // Pistola de Código de Barras en Nota de Venta
+    function procesarDisparoPistolaCB() {
+        var raw = ($('#inpPistolaCB').val() || '').trim();
+        if (!raw) return;
+
+        if (typeof window.decodificarCBUniversal !== 'function') {
+            mostrarAlerta('El motor de códigos de barras no está cargado.', 'danger');
+            return;
+        }
+
+        var res = window.decodificarCBUniversal(raw);
+        var $fb = $('#feedbackPistolaCB');
+        if (!res.ok) {
+            $fb.removeClass('d-none text-success').addClass('text-danger fw-bold').text('❌ ' + res.error);
+            $('#inpPistolaCB').select();
+            return;
+        }
+
+        // Buscar la mica decodificada en CATALOGO_MICAS (priorizando coincidencia exacta con material, o por marca+tratamiento+graduación)
+        var idMicaEncontrada = 0;
+        for (var idKey in CATALOGO_MICAS) {
+            var m = CATALOGO_MICAS[idKey];
+            if (m.id_marca === res.id_marca && m.id_tratamiento === res.id_tratamiento && m.esf_str === res.esfStr && m.cil_str === res.cilStr && m.id_material === res.id_material) {
+                idMicaEncontrada = parseInt(idKey, 10);
+                break;
+            }
+        }
+        // Fallback por si el material en BD fue dado de alta distinto (ej. CR vs HiIndex) pero coincide marca+tratamiento+graduación
+        if (!idMicaEncontrada) {
+            for (var idKey2 in CATALOGO_MICAS) {
+                var m2 = CATALOGO_MICAS[idKey2];
+                if (m2.id_marca === res.id_marca && m2.id_tratamiento === res.id_tratamiento && m2.esf_str === res.esfStr && m2.cil_str === res.cilStr) {
+                    idMicaEncontrada = parseInt(idKey2, 10);
+                    break;
+                }
+            }
+        }
+
+        if (!idMicaEncontrada || !CATALOGO_MICAS[idMicaEncontrada]) {
+            var descBuscada = res.marca_nombre + ' | ' + res.tratamiento_nombre + ' | ' + res.gradLabel;
+            $fb.removeClass('d-none text-success').addClass('text-danger fw-bold').text('⚠️ Sin stock o no registrada en inventario: ' + descBuscada);
+            mostrarAlerta('La mica escaneada (' + descBuscada + ') no tiene stock disponible en inventario.', 'warning');
+            $('#inpPistolaCB').select();
+            return;
+        }
+
+        var disp = stockDisponibleMica(idMicaEncontrada);
+        var infoM = CATALOGO_MICAS[idMicaEncontrada];
+        if (disp < 1) {
+            $fb.removeClass('d-none text-success').addClass('text-danger fw-bold').text('⚠️ Stock agotado para: ' + infoM.base_label);
+            mostrarAlerta('Stock insuficiente para ' + infoM.base_label, 'danger');
+            $('#inpPistolaCB').select();
+            return;
+        }
+
+        var descActual = Math.max(0, Math.min(100, parseFloat($('#micaDescuento').val()) || 0));
+        // Si ya está en PARTIDAS_PENDIENTES con el mismo precio y descuento, sumar +1 a la cantidad
+        var agregadaEnExistente = false;
+        for (var i = 0; i < PARTIDAS_PENDIENTES.length; i++) {
+            var p = PARTIDAS_PENDIENTES[i];
+            if (p.tipo_partida === 'mica' && parseInt(p.id_mica, 10) === idMicaEncontrada && Math.abs(parseFloat(p.descuento_porcentaje) - descActual) < 0.01) {
+                p.cantidad = parseInt(p.cantidad, 10) + 1;
+                agregadaEnExistente = true;
+                break;
+            }
+        }
+
+        if (!agregadaEnExistente) {
+            PARTIDAS_PENDIENTES.push({
+                tipo_partida: 'mica',
+                id_mica: idMicaEncontrada,
+                descripcion: infoM.desc_partida,
+                cantidad: 1,
+                precio_unitario: parseFloat(infoM.precio) || 0,
+                descuento_porcentaje: descActual,
+                fecha_partida: ahoraInputLocal()
+            });
+        }
+
+        renderPendientes();
+        $fb.removeClass('d-none text-danger').addClass('text-success fw-bold').text('✅ Agregada: ' + infoM.base_label);
+        $('#inpPistolaCB').val('').focus();
+    }
+
+    $('#inpPistolaCB').on('keypress', function(e) {
+        if (e.which === 13) {
+            e.preventDefault();
+            procesarDisparoPistolaCB();
+        }
+    });
+
+    $('#btnPistolaCB').on('click', function() {
+        procesarDisparoPistolaCB();
+    });
 
     // Agregar Mica al carrito temporal
     $('#btnAgregarMicaLista').on('click', function() {

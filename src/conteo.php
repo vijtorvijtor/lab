@@ -2,227 +2,6 @@
 require_once 'auth.php';
 require_once 'db.php';
 
-// Manejo para DESHACER la última operación de conteo físico (Poner en 0, Lote CB o ajuste manual)
-if (isset($_POST['ajax_deshacer_ultimo_conteo'])) {
-    header('Content-Type: application/json; charset=utf-8');
-    $historial = isset($_SESSION['historial_conteo']) && is_array($_SESSION['historial_conteo']) ? $_SESSION['historial_conteo'] : [];
-
-    if (empty($historial)) {
-        exit(json_encode(['status' => 'error', 'message' => 'No hay ninguna operación reciente en esta sesión para deshacer.']));
-    }
-
-    $ultimaOp = array_pop($_SESSION['historial_conteo']);
-    $cambios = isset($ultimaOp['cambios']) ? $ultimaOp['cambios'] : [];
-    $descripcionOp = isset($ultimaOp['descripcion']) ? $ultimaOp['descripcion'] : 'Operación anterior';
-
-    if (empty($cambios)) {
-        exit(json_encode(['status' => 'error', 'message' => 'La última operación no tuvo cambios de stock para revertir.']));
-    }
-
-    $conn->begin_transaction();
-    try {
-        $revertidos = 0;
-        $stmtUp = $conn->prepare("UPDATE micas SET stock_actual = ? WHERE id_mica = ?");
-        $stmtMov = $conn->prepare("INSERT INTO movimientos_inventario (id_mica, tipo_movimiento, cantidad, stock_anterior, stock_nuevo, fecha, comentarios) VALUES (?, 'ajuste_fisico', ?, ?, ?, NOW(), ?)");
-
-        foreach ($cambios as $c) {
-            $idM = (int)$c['id_mica'];
-            $stRestaurar = (int)$c['stock_anterior'];
-            $stActual = (int)$c['stock_nuevo'];
-            $dif = abs($stRestaurar - $stActual);
-
-            $stmtUp->bind_param("ii", $stRestaurar, $idM);
-            $stmtUp->execute();
-
-            $comentario = "DESHACER: " . $descripcionOp;
-            $stmtMov->bind_param("iiiis", $idM, $dif, $stActual, $stRestaurar, $comentario);
-            $stmtMov->execute();
-            $revertidos++;
-        }
-        $conn->commit();
-        echo json_encode([
-            'status' => 'OK',
-            'revertidos' => $revertidos,
-            'descripcion' => $descripcionOp,
-            'quedan_acciones' => count($_SESSION['historial_conteo'])
-        ]);
-    } catch (Exception $e) {
-        $conn->rollback();
-        echo json_encode(['status' => 'error', 'message' => 'Error al deshacer: ' . $e->getMessage()]);
-    }
-    exit;
-}
-
-// Manejo para Reiniciar en 0 un grupo (Marca + Tratamiento + Ubicación) antes de iniciar un Conteo Físico desde cero
-if (isset($_POST['ajax_reset_grupo_conteo'])) {
-    header('Content-Type: application/json; charset=utf-8');
-    $id_marca = (int)$_POST['id_marca'];
-    $id_tratamiento = (int)$_POST['id_tratamiento'];
-    $ubicacion = isset($_POST['ubicacion']) && trim($_POST['ubicacion']) !== '' ? $conn->real_escape_string(trim($_POST['ubicacion'])) : 'Alm01';
-
-    if ($id_marca <= 0) {
-        exit(json_encode(['status' => 'error', 'message' => 'Seleccione una marca válida para poner en 0.']));
-    }
-
-    $conn->begin_transaction();
-    try {
-        $whereTrat = ($id_tratamiento > 0) ? " AND id_tratamiento = $id_tratamiento " : "";
-        $resM = $conn->query("SELECT id_mica, stock_actual FROM micas WHERE id_marca = $id_marca $whereTrat AND ubicacion = '$ubicacion' AND stock_actual > 0");
-        $afectados = 0;
-        $stmtUp = $conn->prepare("UPDATE micas SET stock_actual = 0 WHERE id_mica = ?");
-        $stmtMov = $conn->prepare("INSERT INTO movimientos_inventario (id_mica, tipo_movimiento, cantidad, stock_anterior, stock_nuevo, fecha, comentarios) VALUES (?, 'ajuste_fisico', ?, ?, 0, NOW(), 'Reinicio a 0 para inicio de conteo físico por etapas')");
-
-        $cambiosHist = [];
-        while ($row = $resM->fetch_assoc()) {
-            $idM = (int)$row['id_mica'];
-            $stAnt = (int)$row['stock_actual'];
-            $stmtUp->bind_param("i", $idM);
-            $stmtUp->execute();
-            $stmtMov->bind_param("iii", $idM, $stAnt, $stAnt);
-            $stmtMov->execute();
-            $cambiosHist[] = ['id_mica' => $idM, 'stock_anterior' => $stAnt, 'stock_nuevo' => 0];
-            $afectados++;
-        }
-        $conn->commit();
-        if (!empty($cambiosHist)) {
-            if (!isset($_SESSION['historial_conteo']) || !is_array($_SESSION['historial_conteo'])) $_SESSION['historial_conteo'] = [];
-            $_SESSION['historial_conteo'][] = [
-                'descripcion' => "Poner en 0 ($afectados graduaciones en $ubicacion)",
-                'hora' => date('H:i:s'),
-                'cambios' => $cambiosHist
-            ];
-        }
-        echo json_encode(['status' => 'OK', 'afectados' => $afectados]);
-    } catch (Exception $e) {
-        $conn->rollback();
-        echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
-    }
-    exit;
-}
-
-// Manejo de Conteo Físico por Lotes con Códigos de Barras (Soporta Modo Acumulativo y Modo Reemplazo)
-if (isset($_POST['ajax_conteo_lote_cb'])) {
-    header('Content-Type: application/json; charset=utf-8');
-    $lotesJson = isset($_POST['lotes']) ? $_POST['lotes'] : '[]';
-    $lotes = json_decode($lotesJson, true);
-    $ubicacion = isset($_POST['ubicacion']) && trim($_POST['ubicacion']) !== '' ? $conn->real_escape_string(trim($_POST['ubicacion'])) : 'Alm01';
-    $modoConteo = isset($_POST['modo_conteo']) ? $_POST['modo_conteo'] : 'acumular'; // 'acumular' o 'reemplazar'
-
-    if (!is_array($lotes) || empty($lotes)) {
-        exit(json_encode(['status' => 'error', 'message' => 'No hay lotes escaneados para aplicar al conteo físico.']));
-    }
-
-    $resultados = [];
-    $totalMicasContadas = 0;
-
-    $conn->begin_transaction();
-    try {
-        foreach ($lotes as $item) {
-            $id_marca = (int)$item['id_marca'];
-            $id_material = (int)$item['id_material'];
-            $id_tratamiento = (int)$item['id_tratamiento'];
-            $vision = $conn->real_escape_string($item['vision']);
-            $serie = $conn->real_escape_string($item['serie']);
-            $esf = round(((float)$item['esf']) * 4) / 4;
-            $cil = -abs(round(((float)$item['cil']) * 4) / 4);
-            if (abs($cil) < 0.001) $cil = 0.00;
-            $adi = 0.00;
-            $cantidadEscaneada = (int)$item['cantidad'];
-
-            if ($cantidadEscaneada < 0) continue;
-
-            // 1. Buscar o crear graduación
-            $stmtG = $conn->prepare("SELECT id_grad FROM graduaciones WHERE ABS(esf - ?) < 0.01 AND ABS(cil - ?) < 0.01 AND ABS(adi) < 0.01 LIMIT 1");
-            $stmtG->bind_param("dd", $esf, $cil);
-            $stmtG->execute();
-            $resG = $stmtG->get_result();
-            if ($rowG = $resG->fetch_assoc()) {
-                $id_grad = (int)$rowG['id_grad'];
-            } else {
-                $stmtInsG = $conn->prepare("INSERT INTO graduaciones (esf, cil, eje, adi) VALUES (?, ?, 0, 0.00)");
-                $stmtInsG->bind_param("dd", $esf, $cil);
-                $stmtInsG->execute();
-                $id_grad = (int)$stmtInsG->insert_id;
-            }
-
-            // 2. Buscar mica en inventario
-            $stmtCheck = $conn->prepare("SELECT id_mica, stock_actual FROM micas WHERE id_grad = ? AND id_marca = ? AND id_material = ? AND id_tratamiento = ? AND vision = ? AND serie = ? AND ubicacion = ? AND ABS(adi - ?) < 0.01 LIMIT 1");
-            $stmtCheck->bind_param("iiiisssd", $id_grad, $id_marca, $id_material, $id_tratamiento, $vision, $serie, $ubicacion, $adi);
-            $stmtCheck->execute();
-            $resCheck = $stmtCheck->get_result();
-
-            if ($row = $resCheck->fetch_assoc()) {
-                $id_mica = (int)$row['id_mica'];
-                $stockSistema = (int)$row['stock_actual'];
-                $stockFinal = ($modoConteo === 'acumular') ? ($stockSistema + $cantidadEscaneada) : $cantidadEscaneada;
-                $diferencia = $stockFinal - $stockSistema;
-
-                $stmtUp = $conn->prepare("UPDATE micas SET stock_actual = ? WHERE id_mica = ?");
-                $stmtUp->bind_param("ii", $stockFinal, $id_mica);
-                $stmtUp->execute();
-            } else {
-                $stockSistema = 0;
-                $stockFinal = $cantidadEscaneada;
-                $diferencia = $cantidadEscaneada;
-                $stmtIns = $conn->prepare("INSERT INTO micas (id_grad, id_marca, id_material, id_tratamiento, ubicacion, stock_actual, vision, serie, adi) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
-                $stmtIns->bind_param("iiiisissd", $id_grad, $id_marca, $id_material, $id_tratamiento, $ubicacion, $stockFinal, $vision, $serie, $adi);
-                $stmtIns->execute();
-                $id_mica = (int)$stmtIns->insert_id;
-            }
-
-            // 3. Registrar en movimientos_inventario (kardex)
-            if ($diferencia != 0) {
-                $tipoMov = 'ajuste_fisico';
-                $absDif = abs($diferencia);
-                $etiquetaModo = ($modoConteo === 'acumular') ? 'Conteo CB Acumulado' : 'Conteo CB Reemplazo';
-                $comentario = "$etiquetaModo (" . ($item['codigo_ejemplo'] ?? '') . ") Dif: " . ($diferencia > 0 ? '+' . $diferencia : $diferencia);
-                $stmtMov = $conn->prepare("INSERT INTO movimientos_inventario (id_mica, tipo_movimiento, cantidad, stock_anterior, stock_nuevo, fecha, comentarios) VALUES (?, ?, ?, ?, ?, NOW(), ?)");
-                $stmtMov->bind_param("isiiis", $id_mica, $tipoMov, $absDif, $stockSistema, $stockFinal, $comentario);
-                $stmtMov->execute();
-            }
-
-            $resultados[] = [
-                'id_mica' => $id_mica,
-                'stock_sistema' => $stockSistema,
-                'stock_final' => $stockFinal,
-                'diferencia' => $diferencia
-            ];
-            $totalMicasContadas += $cantidadEscaneada;
-        }
-        $conn->commit();
-        $cambiosHistLote = [];
-        foreach ($resultados as $rItem) {
-            if ($rItem['stock_sistema'] != $rItem['stock_final']) {
-                $cambiosHistLote[] = [
-                    'id_mica' => $rItem['id_mica'],
-                    'stock_anterior' => $rItem['stock_sistema'],
-                    'stock_nuevo' => $rItem['stock_final']
-                ];
-            }
-        }
-        if (!empty($cambiosHistLote)) {
-            if (!isset($_SESSION['historial_conteo']) || !is_array($_SESSION['historial_conteo'])) $_SESSION['historial_conteo'] = [];
-            $modoTxt = ($modoConteo === 'acumular') ? 'Acumulativo' : 'Reemplazo';
-            $_SESSION['historial_conteo'][] = [
-                'descripcion' => "Lote CB $modoTxt (" . count($resultados) . " graduaciones, $totalMicasContadas micas)",
-                'hora' => date('H:i:s'),
-                'cambios' => $cambiosHistLote
-            ];
-        }
-        echo json_encode([
-            'status' => 'OK',
-            'modo' => $modoConteo,
-            'total_grupos' => count($resultados),
-            'total_micas' => $totalMicasContadas,
-            'items' => $resultados
-        ]);
-    } catch (Exception $e) {
-        $conn->rollback();
-        echo json_encode(['status' => 'error', 'message' => 'Error al aplicar conteo físico: ' . $e->getMessage()]);
-    }
-    exit;
-}
-
 // Manejo de actualización rápida de stock vía AJAX (Conteo Físico)
 if (isset($_POST['ajax_conteo'])) {
     $id_mica = (int)$_POST['id_mica'];
@@ -506,69 +285,9 @@ $(document).ready(function() {
     $('#contadorResultados').text($('#tbodyConteo tr').length + ' registros encontrados');
 
     // ============================================================
-    // CONTEO FÍSICO Y AUDITORÍA POR CÓDIGOS DE BARRAS
+    // CONTEO FÍSICO Y AUDITORÍA POR CÓDIGOS DE BARRAS (USA MOTOR UNIVERSAL EN scripts.js + cb_lotes.php)
     // ============================================================
     var lotesConteoCB = [];
-    var MAPA_PREFIJOS_CB = {
-        '0020': { id_marca: 1, marca_nombre: 'VisionPlus', id_material: 1, material_nombre: 'CR 1.49', id_tratamiento: 3, tratamiento_nombre: 'AntiBlue', vision: 'Monofocal', serie: '1a' },
-        '0013': { id_marca: 1, marca_nombre: 'VisionPlus', id_material: 1, material_nombre: 'CR 1.49', id_tratamiento: 6, tratamiento_nombre: 'Foto+Blue', vision: 'Monofocal', serie: '1a' }
-    };
-
-    function decodificarCBConteo(cbRaw) {
-        var cb = (cbRaw || '').trim();
-        if (!/^\d{10}$/.test(cb)) {
-            return { ok: false, error: 'Código inválido (10 dígitos requeridos): ' + cb };
-        }
-        var prefijo = cb.substring(0, 4);
-        var signoBloque = cb.substring(4, 6);
-        var idx = parseInt(cb.substring(6, 9), 10);
-        var digitoFinal = cb.substring(9, 10);
-
-        var infoBase = MAPA_PREFIJOS_CB[prefijo];
-        if (!infoBase) {
-            return { ok: false, error: 'Prefijo desconocido (' + prefijo + ') en: ' + cb };
-        }
-        if (digitoFinal !== '0') {
-            return { ok: false, error: 'Terminación desconocida en: ' + cb };
-        }
-
-        var esf = 0.00, cil = 0.00;
-        if (signoBloque === '10') {
-            esf = -(Math.floor(idx / 9) * 0.25);
-            cil = -((idx % 9) * 0.25);
-        } else if (signoBloque === '14') {
-            if (idx < 1) return { ok: false, error: 'Índice positivo inválido en: ' + cb };
-            var idxAdj = idx - 1;
-            esf = +((Math.floor(idxAdj / 9) + 1) * 0.25);
-            cil = -((idxAdj % 9) * 0.25);
-        } else {
-            return { ok: false, error: 'Signo desconocido (' + signoBloque + ') en: ' + cb };
-        }
-
-        if (Math.abs(esf) < 0.001) esf = 0.00;
-        if (Math.abs(cil) < 0.001) cil = 0.00;
-
-        var esfStr = (esf >= 0 ? '+' : '-') + Math.abs(esf).toFixed(2);
-        var cilStr = '-' + Math.abs(cil).toFixed(2);
-
-        return {
-            ok: true,
-            codigo: cb,
-            id_marca: infoBase.id_marca,
-            marca_nombre: infoBase.marca_nombre,
-            id_material: infoBase.id_material,
-            material_nombre: infoBase.material_nombre,
-            id_tratamiento: infoBase.id_tratamiento,
-            tratamiento_nombre: infoBase.tratamiento_nombre,
-            vision: infoBase.vision,
-            serie: infoBase.serie,
-            esf: esf,
-            cil: cil,
-            esfStr: esfStr,
-            cilStr: cilStr,
-            gradLabel: esfStr + ' / ' + cilStr
-        };
-    }
 
     function obtenerStockSistemaPorKey(key) {
         var $tr = $("#tbodyConteo tr[data-key='" + key + "']");
@@ -581,23 +300,14 @@ $(document).ready(function() {
     function procesarConteoCB() {
         var rawText = $('#txtConteoCB').val() || '';
         var ubicacion = $('#selUbicacionConteoCB').val() || 'Alm01';
-        var partes = rawText.split(/[\r\n,;\t ]+/);
-        var tokens = [];
-        for (var i = 0; i < partes.length; i++) {
-            var t = partes[i].trim();
-            if (/^\d{10}$/.test(t)) {
-                tokens.push(t);
-            } else if (t.length > 0 && !/^[+-]?\d+\.\d+$/.test(t)) {
-                tokens.push(t);
-            }
-        }
+        var tokens = typeof window.extraerTokensCB === 'function' ? window.extraerTokensCB(rawText) : [];
 
         var mapa = {};
         var errores = [];
         var totalEscaneadas = 0;
 
         tokens.forEach(function(token) {
-            var res = decodificarCBConteo(token);
+            var res = window.decodificarCBUniversal(token);
             if (!res.ok) {
                 errores.push(res.error);
                 return;
@@ -618,6 +328,7 @@ $(document).ready(function() {
                     serie: res.serie,
                     esf: res.esf,
                     cil: res.cil,
+                    adi: res.adi || 0.00,
                     esfStr: res.esfStr,
                     cilStr: res.cilStr,
                     gradLabel: res.gradLabel,
@@ -631,6 +342,7 @@ $(document).ready(function() {
 
         lotesConteoCB = Object.values(mapa);
         lotesConteoCB.sort(function(a, b) {
+            if (a.marca_nombre !== b.marca_nombre) return a.marca_nombre.localeCompare(b.marca_nombre);
             if (a.tratamiento_nombre !== b.tratamiento_nombre) return a.tratamiento_nombre.localeCompare(b.tratamiento_nombre);
             if (b.esf !== a.esf) return b.esf - a.esf;
             return b.cil - a.cil;
@@ -701,7 +413,7 @@ $(document).ready(function() {
         }
         var $btn = $(this);
         $btn.prop('disabled', true).text('⏳ Restaurando...');
-        $.post('conteo.php', { ajax_deshacer_ultimo_conteo: 1 }, function(res) {
+        $.post('cb_lotes.php', { ajax_deshacer_ultimo_conteo: 1 }, function(res) {
             if (res && res.status === 'OK') {
                 alert(`✅ Se deshizo la operación: [${res.descripcion}].\nSe restauraron ${res.revertidos} graduaciones a su stock anterior.`);
                 location.reload();
@@ -726,7 +438,7 @@ $(document).ready(function() {
 
         var $btn = $(this);
         $btn.prop('disabled', true).text('Reiniciando...');
-        $.post('conteo.php', {
+        $.post('cb_lotes.php', {
             ajax_reset_grupo_conteo: 1,
             id_marca: idMarca,
             id_tratamiento: idTrat,
@@ -754,8 +466,9 @@ $(document).ready(function() {
         var ubicacion = $('#selUbicacionConteoCB').val() || 'Alm01';
         $btn.prop('disabled', true).text('⏳ Aplicando conteo...');
 
-        $.post('conteo.php', {
-            ajax_conteo_lote_cb: 1,
+        $.post('cb_lotes.php', {
+            ajax_procesar_lote_cb: 1,
+            origen: 'conteo',
             ubicacion: ubicacion,
             modo_conteo: modo,
             lotes: JSON.stringify(lotesConteoCB)
