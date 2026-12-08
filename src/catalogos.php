@@ -1,25 +1,8 @@
 <?php
 require_once 'auth.php';
 require_once 'db.php';
+require_once 'helpers.php';
 include 'header.php';
-
-// Crear tabla de catálogo de servicios y precios base si no existe
-$conn->query("CREATE TABLE IF NOT EXISTS servicios_catalogo (
-    id_servicio INT AUTO_INCREMENT PRIMARY KEY,
-    nombre VARCHAR(100) NOT NULL UNIQUE,
-    precio_base DECIMAL(10,2) NOT NULL DEFAULT 0.00
-)");
-
-// Inicializar servicios por defecto si está vacía
-$resCountServ = $conn->query("SELECT COUNT(*) as total FROM servicios_catalogo");
-if ($resCountServ && $resCountServ->fetch_assoc()['total'] == 0) {
-    $conn->query("INSERT IGNORE INTO servicios_catalogo (nombre, precio_base) VALUES 
-        ('Bisel', 0.00),
-        ('Reparacion', 0.00),
-        ('Taladro', 0.00),
-        ('Facetado', 0.00),
-        ('Ranurado', 0.00)");
-}
 
 // Manejo de catálogo de servicios (agregar / actualizar precio / eliminar)
 if (isset($_POST['add_servicio_cat'])) {
@@ -80,33 +63,42 @@ foreach (['marcas', 'materiales', 'tratamientos', 'visiones', 'series', 'ubicaci
     }
 }
 
-// Manejo de eliminaciones con validación
+// Manejo de eliminaciones con validación segura (tanto por ID como por nombre en micas)
 if (isset($_GET['del'])) {
-    $id = (int)$_GET['id'];
-    $tabla = $_GET['tabla'];
-
-    // Mapeo dinámico de columnas ID
+    $id = (int)($_GET['id'] ?? 0);
+    $tabla = $_GET['tabla'] ?? '';
     $map = [
-        'marcas' => 'id_marca',
-        'materiales' => 'id_material',
-        'tratamientos' => 'id_tratamiento',
-        'visiones' => 'id_vision',
-        'series' => 'id_serie',
-        'ubicaciones' => 'id_ubicacion'
+        'marcas'       => ['pk' => 'id_marca',       'micas_col' => 'id_marca',       'tipo' => 'id'],
+        'materiales'   => ['pk' => 'id_material',    'micas_col' => 'id_material',    'tipo' => 'id'],
+        'tratamientos' => ['pk' => 'id_tratamiento', 'micas_col' => 'id_tratamiento', 'tipo' => 'id'],
+        'visiones'     => ['pk' => 'id_vision',      'micas_col' => 'vision',         'tipo' => 'nombre'],
+        'series'       => ['pk' => 'id_serie',       'micas_col' => 'serie',          'tipo' => 'nombre'],
+        'ubicaciones'  => ['pk' => 'id_ubicacion',   'micas_col' => 'ubicacion',      'tipo' => 'nombre']
     ];
-
-    $col = $map[$tabla] ?? '';
-
-    if ($col) {
-    $check = $conn->query("SELECT count(*) as total FROM micas WHERE $col = $id");
-    if ($check->fetch_assoc()['total'] == 0) {
-            $stmt = $conn->prepare("DELETE FROM $tabla WHERE $col = ?");
+    if (isset($map[$tabla]) && $id > 0) {
+        $cfg = $map[$tabla];
+        $pk = $cfg['pk'];
+        $mCol = $cfg['micas_col'];
+        $enUso = 0;
+        if ($cfg['tipo'] === 'id') {
+            $chk = $conn->query("SELECT COUNT(*) as total FROM micas WHERE $mCol = $id");
+            $enUso = $chk ? (int)$chk->fetch_assoc()['total'] : 0;
+        } else {
+            $resNom = $conn->query("SELECT nombre FROM $tabla WHERE $pk = $id LIMIT 1");
+            if ($resNom && ($rN = $resNom->fetch_assoc())) {
+                $nomEsc = $conn->real_escape_string($rN['nombre']);
+                $chk = $conn->query("SELECT COUNT(*) as total FROM micas WHERE $mCol = '$nomEsc'");
+                $enUso = $chk ? (int)$chk->fetch_assoc()['total'] : 0;
+            }
+        }
+        if ($enUso === 0) {
+            $stmt = $conn->prepare("DELETE FROM $tabla WHERE $pk = ?");
             $stmt->bind_param("i", $id);
             $stmt->execute();
-    } else {
-        echo "<div class='alert alert-danger'>No se puede eliminar: hay micas vinculadas.</div>";
+        } else {
+            echo "<div class='alert alert-danger py-2 small'>No se puede eliminar: hay $enUso mica(s) vinculadas en inventario.</div>";
+        }
     }
-}
 }
 ?>
 
@@ -127,12 +119,15 @@ if (isset($_GET['del'])) {
                     <button type="submit" name="add_servicio_cat" class="btn btn-sm btn-warning fw-bold w-100">+ Agregar</button>
                 </div>
             </form>
+            <div class="mb-2">
+                <input type="text" class="form-control form-control-sm" data-filter-table="#tablaServiciosCat" placeholder="🔍 Filtrar servicio...">
+            </div>
             <div class="table-responsive">
-                <table class="table table-sm table-bordered align-middle mb-0">
+                <table class="table table-sm table-bordered align-middle mb-0" id="tablaServiciosCat">
                     <thead class="table-light">
                         <tr>
-                            <th>Servicio</th>
-                            <th style="width: 240px;">Precio Base ($)</th>
+                            <th onclick="sortTable(0, 'tablaServiciosCat')">Servicio ↕</th>
+                            <th style="width: 240px;" onclick="sortTable(1, 'tablaServiciosCat')">Precio Base ($) ↕</th>
                             <th class="text-center" style="width: 80px;">Eliminar</th>
                         </tr>
                     </thead>
@@ -169,16 +164,29 @@ if (isset($_GET['del'])) {
     foreach ($catalogos as $cat) { 
         [$titulo, $tabla, $idCol] = $cat; ?>
         <div class="col-md-4">
-            <div class="card p-3 shadow-sm">
-                <h5><?php echo $titulo; ?></h5>
-                <form method="POST" class="mb-3 d-flex gap-1">
+            <div class="card p-3 shadow-sm h-100">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h5 class="fw-bold mb-0"><?php echo $titulo; ?></h5>
+                    <input type="text" class="form-control form-control-sm w-50" data-filter-table="#tbl_<?php echo $tabla; ?>" placeholder="🔍 Filtrar...">
+                </div>
+                <form method="POST" class="mb-2 d-flex gap-1">
                     <input type="text" name="nombre" class="form-control form-control-sm" placeholder="Nuevo nombre" required>
                     <?php if ($tabla === 'tratamientos'): ?>
                         <input type="number" step="0.01" min="0" name="precio_base" class="form-control form-control-sm text-end" style="max-width:95px;" placeholder="$ Precio" value="0.00" required>
                     <?php endif; ?>
-                    <button type="submit" name="add_<?php echo $tabla; ?>" class="btn btn-sm btn-primary">+</button>
+                    <button type="submit" name="add_<?php echo $tabla; ?>" class="btn btn-sm btn-primary fw-bold">+</button>
                 </form>
-                <table class="table table-sm align-middle">
+                <table class="table table-sm table-hover align-middle mb-0" id="tbl_<?php echo $tabla; ?>">
+                    <thead class="table-light">
+                        <tr>
+                            <th onclick="sortTable(0, 'tbl_<?php echo $tabla; ?>')">Nombre ↕</th>
+                            <?php if ($tabla === 'tratamientos'): ?>
+                                <th onclick="sortTable(1, 'tbl_<?php echo $tabla; ?>')">Precio ($) ↕</th>
+                            <?php endif; ?>
+                            <th class="text-end">Acción</th>
+                        </tr>
+                    </thead>
+                    <tbody>
                     <?php $res = $conn->query("SELECT * FROM $tabla");
                     while($r = $res->fetch_assoc()) {
                         if ($tabla === 'tratamientos') {
@@ -195,9 +203,10 @@ if (isset($_GET['del'])) {
                                 <td class='text-end' style='width:35px;'><a href='?del=1&tabla=$tabla&id={$r[$idCol]}' class='btn btn-sm btn-outline-danger'>x</a></td>
                             </tr>";
                         } else {
-                            echo "<tr><td>" . htmlspecialchars($r['nombre']) . "</td><td class='text-end'><a href='?del=1&tabla=$tabla&id={$r[$idCol]}' class='btn btn-sm btn-outline-danger'>x</a></td></tr>";
+                            echo "<tr><td>" . htmlspecialchars($r['nombre']) . "</td><td class='text-end'><a href='?del=1&tabla=$tabla&id={$r[$idCol]}' class='btn btn-sm btn-outline-danger' onclick=\"return confirm('¿Eliminar registro?');\">x</a></td></tr>";
                         }
                     } ?>
+                    </tbody>
                 </table>
             </div>
         </div>

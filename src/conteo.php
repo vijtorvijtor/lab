@@ -1,6 +1,7 @@
 <?php
 require_once 'auth.php';
 require_once 'db.php';
+require_once 'helpers.php';
 
 // Manejo de actualización rápida de stock vía AJAX (Conteo Físico)
 if (isset($_POST['ajax_conteo'])) {
@@ -8,37 +9,39 @@ if (isset($_POST['ajax_conteo'])) {
     $nuevoStock = (int)$_POST['nuevo_stock'];
 
     if ($nuevoStock < 0) {
-        exit(json_encode(['status' => 'error', 'message' => 'Stock no puede ser negativo']));
+        responderJSON(['status' => 'error', 'message' => 'Stock no puede ser negativo']);
     }
 
-    // Obtener stock actual
     $res = $conn->query("SELECT stock_actual FROM micas WHERE id_mica = $id_mica");
     if ($row = $res->fetch_assoc()) {
         $stockAnterior = (int)$row['stock_actual'];
         $diferencia = $nuevoStock - $stockAnterior;
 
-        // Actualizar stock
         $conn->query("UPDATE micas SET stock_actual = $nuevoStock WHERE id_mica = $id_mica");
 
-        // Registrar movimiento en kardex
         if ($diferencia != 0) {
-            $tipoMov = 'ajuste_fisico';
             $comentario = "Ajuste por Conteo Físico (Dif: " . ($diferencia > 0 ? '+' . $diferencia : $diferencia) . ")";
-            $stmtMov = $conn->prepare("INSERT INTO movimientos_inventario (id_mica, tipo_movimiento, cantidad, stock_anterior, stock_nuevo, fecha, comentarios) VALUES (?, ?, ?, ?, ?, NOW(), ?)");
-            $absDif = abs($diferencia);
-            $stmtMov->bind_param("isiiis", $id_mica, $tipoMov, $absDif, $stockAnterior, $nuevoStock, $comentario);
-            $stmtMov->execute();
+            registrarMovimientoKardex($conn, $id_mica, 'ajuste_fisico', abs($diferencia), $stockAnterior, $nuevoStock, $comentario);
+
+            if (!isset($_SESSION['historial_conteo']) || !is_array($_SESSION['historial_conteo'])) {
+                $_SESSION['historial_conteo'] = [];
+            }
+            $_SESSION['historial_conteo'][] = [
+                'descripcion' => "Ajuste manual Mica #$id_mica ($stockAnterior ➔ $nuevoStock)",
+                'hora' => date('H:i:s'),
+                'cambios' => [['id_mica' => $id_mica, 'stock_anterior' => $stockAnterior, 'stock_nuevo' => $nuevoStock]]
+            ];
         }
 
-        exit(json_encode([
+        responderJSON([
             'status' => 'OK',
             'id_mica' => $id_mica,
             'stock_nuevo' => $nuevoStock,
             'stock_anterior' => $stockAnterior,
             'diferencia' => $diferencia
-        ]));
+        ]);
     }
-    exit(json_encode(['status' => 'error', 'message' => 'Mica no encontrada']));
+    responderJSON(['status' => 'error', 'message' => 'Mica no encontrada']);
 }
 
 include 'header.php';
@@ -128,15 +131,15 @@ include 'header.php';
                         </div>
                         <div id="erroresConteoCB" class="alert alert-warning py-1 px-2 small d-none mb-2"></div>
                         <div class="table-responsive" style="max-height: 220px; overflow-y: auto;">
-                            <table class="table table-sm table-bordered table-hover align-middle mb-0">
+                            <table class="table table-sm table-bordered table-hover align-middle mb-0" id="tablaPreviewConteoCB">
                                 <thead class="table-light sticky-top">
                                     <tr>
-                                        <th>Marca / Tratamiento</th>
-                                        <th>Material / Serie</th>
-                                        <th class="text-center">Graduación</th>
-                                        <th class="text-center">En Sistema</th>
-                                        <th class="text-center">Escaneado (Lote)</th>
-                                        <th class="text-center">Stock Final</th>
+                                        <th onclick="sortTable(0, 'tablaPreviewConteoCB')">Marca / Tratamiento ↕</th>
+                                        <th onclick="sortTable(1, 'tablaPreviewConteoCB')">Material / Serie ↕</th>
+                                        <th class="text-center" onclick="sortTable(2, 'tablaPreviewConteoCB')">Graduación ↕</th>
+                                        <th class="text-center" onclick="sortTable(3, 'tablaPreviewConteoCB')">En Sistema ↕</th>
+                                        <th class="text-center" onclick="sortTable(4, 'tablaPreviewConteoCB')">Escaneado (Lote) ↕</th>
+                                        <th class="text-center" onclick="sortTable(5, 'tablaPreviewConteoCB')">Stock Final ↕</th>
                                     </tr>
                                 </thead>
                                 <tbody id="tbodyPreviewConteoCB">
@@ -173,10 +176,10 @@ include 'header.php';
             
             <div class="row g-3">
                 <div class="col-md-9">
-                    <input type="text" id="buscadorConteo" class="form-control form-control-lg" placeholder="Escribe términos de búsqueda (ej. seto -2.00 bifocal vitrina)...">
+                    <input type="text" id="buscadorConteo" data-filter-table="#tablaConteo" data-filter-count="#contadorResultados" class="form-control form-control-lg" placeholder="Escribe términos de búsqueda (ej. seto -2.00 bifocal vitrina)...">
                 </div>
                 <div class="col-md-3 d-flex align-items-center">
-                    <span id="contadorResultados" class="badge bg-secondary p-2 w-100 fs-6">Cargando registros...</span>
+                    <span id="contadorResultados" data-label="registros encontrados" class="badge bg-secondary p-2 w-100 fs-6">Cargando registros...</span>
                 </div>
             </div>
         </div>
@@ -190,15 +193,15 @@ include 'header.php';
                 <table class="table table-hover align-middle" id="tablaConteo">
                     <thead class="table-dark">
                         <tr>
-                            <th style="cursor:pointer;" onclick="sortTable(0)">Ubicación ↕</th>
-                            <th style="cursor:pointer;" onclick="sortTable(1)">Marca ↕</th>
-                            <th style="cursor:pointer;" onclick="sortTable(2)">Serie ↕</th>
-                            <th style="cursor:pointer;" onclick="sortTable(3)">Graduación ↕</th>
-                            <th style="cursor:pointer;" onclick="sortTable(4)">Material ↕</th>
-                            <th style="cursor:pointer;" onclick="sortTable(5)">Tratamiento ↕</th>
-                            <th style="cursor:pointer;" onclick="sortTable(6)">Visión ↕</th>
-                            <th class="text-center">Stock Sistema</th>
-                            <th class="text-center">Conteo Físico (Editar)</th>
+                            <th onclick="sortTable(0, 'tablaConteo')">Ubicación ↕</th>
+                            <th onclick="sortTable(1, 'tablaConteo')">Marca ↕</th>
+                            <th onclick="sortTable(2, 'tablaConteo')">Serie ↕</th>
+                            <th onclick="sortTable(3, 'tablaConteo')">Graduación ↕</th>
+                            <th onclick="sortTable(4, 'tablaConteo')">Material ↕</th>
+                            <th onclick="sortTable(5, 'tablaConteo')">Tratamiento ↕</th>
+                            <th onclick="sortTable(6, 'tablaConteo')">Visión ↕</th>
+                            <th class="text-center" onclick="sortTable(7, 'tablaConteo')">Stock Sistema ↕</th>
+                            <th class="text-center" onclick="sortTable(8, 'tablaConteo')">Conteo Físico (Editar) ↕</th>
                         </tr>
                     </thead>
                     <tbody id="tbodyConteo">
@@ -213,13 +216,10 @@ include 'header.php';
                                   ORDER BY m.ubicacion ASC, mar.nombre ASC";
                         $res = $conn->query($query);
                         while ($r = $res->fetch_assoc()) {
-                            $esfStr = ((float)$r['esf'] >= 0 ? '+' : '-') . sprintf("%0.2f", abs((float)$r['esf']));
-                            $cilStr = '-' . sprintf("%0.2f", abs((float)$r['cil']));
-                            $gradText = "{$esfStr} / {$cilStr}";
-                            $adiVal = ((float)$r['adi'] != 0.00) ? $r['adi'] : $r['grad_adi'];
-                            if ((float)$adiVal != 0.00) {
-                                $gradText .= " Add +" . sprintf("%0.2f", abs((float)$adiVal));
-                            }
+                            $esfStr = formatoEsf($r['esf']);
+                            $cilStr = formatoCil($r['cil']);
+                            $adiVal = resolverAdiVal($r['adi'], $r['grad_adi']);
+                            $gradText = formatoGrad($r['esf'], $r['cil'], $r['eje'], $adiVal);
 
                             $stockClass = ($r['stock_actual'] <= 1) ? 'table-danger fw-bold' : '';
                             $badgeCritico = ($r['stock_actual'] <= 1) ? '<span class="badge bg-danger ms-1">Crítico</span>' : '';
@@ -253,35 +253,7 @@ include 'header.php';
 
 <script>
 $(document).ready(function() {
-    // Búsqueda instantánea con múltiples fragmentos (unión lógica && sin importar orden)
-    $('#buscadorConteo').on('keyup', function() {
-        var termVal = $(this).val().toLowerCase().trim();
-        var terms = termVal === '' ? [] : termVal.split(/\s+/);
-        var visibles = 0;
-
-        $('#tbodyConteo tr').each(function() {
-            var searchText = $(this).data('search');
-            var match = true;
-
-            for (var i = 0; i < terms.length; i++) {
-                if (searchText.indexOf(terms[i]) === -1) {
-                    match = false;
-                    break;
-                }
-            }
-
-            if (match) {
-                $(this).show();
-                visibles++;
-            } else {
-                $(this).hide();
-            }
-        });
-
-        $('#contadorResultados').text(visibles + ' registros encontrados');
-    });
-
-    // Inicializar contador
+    // Inicializar contador (el filtrado multi-término es manejado automáticamente por scripts.js)
     $('#contadorResultados').text($('#tbodyConteo tr').length + ' registros encontrados');
 
     // ============================================================
@@ -300,53 +272,10 @@ $(document).ready(function() {
     function procesarConteoCB() {
         var rawText = $('#txtConteoCB').val() || '';
         var ubicacion = $('#selUbicacionConteoCB').val() || 'Alm01';
-        var tokens = typeof window.extraerTokensCB === 'function' ? window.extraerTokensCB(rawText) : [];
-
-        var mapa = {};
-        var errores = [];
-        var totalEscaneadas = 0;
-
-        tokens.forEach(function(token) {
-            var res = window.decodificarCBUniversal(token);
-            if (!res.ok) {
-                errores.push(res.error);
-                return;
-            }
-            totalEscaneadas++;
-            var key = [res.id_marca, res.id_material, res.id_tratamiento, res.vision, res.serie, res.esfStr, res.cilStr, ubicacion].join('|');
-            if (!mapa[key]) {
-                var stockSis = obtenerStockSistemaPorKey(key);
-                mapa[key] = {
-                    key: key,
-                    id_marca: res.id_marca,
-                    marca_nombre: res.marca_nombre,
-                    id_material: res.id_material,
-                    material_nombre: res.material_nombre,
-                    id_tratamiento: res.id_tratamiento,
-                    tratamiento_nombre: res.tratamiento_nombre,
-                    vision: res.vision,
-                    serie: res.serie,
-                    esf: res.esf,
-                    cil: res.cil,
-                    adi: res.adi || 0.00,
-                    esfStr: res.esfStr,
-                    cilStr: res.cilStr,
-                    gradLabel: res.gradLabel,
-                    stock_sistema: stockSis,
-                    cantidad: 0,
-                    codigo_ejemplo: res.codigo
-                };
-            }
-            mapa[key].cantidad++;
-        });
-
-        lotesConteoCB = Object.values(mapa);
-        lotesConteoCB.sort(function(a, b) {
-            if (a.marca_nombre !== b.marca_nombre) return a.marca_nombre.localeCompare(b.marca_nombre);
-            if (a.tratamiento_nombre !== b.tratamiento_nombre) return a.tratamiento_nombre.localeCompare(b.tratamiento_nombre);
-            if (b.esf !== a.esf) return b.esf - a.esf;
-            return b.cil - a.cil;
-        });
+        var sum = window.sumarizarTextoCB(rawText, ubicacion, obtenerStockSistemaPorKey);
+        lotesConteoCB = sum.lotes;
+        var errores = sum.errores;
+        var totalEscaneadas = sum.totalValidos;
 
         if (errores.length > 0) {
             $('#erroresConteoCB').removeClass('d-none').html('⚠️ <strong>Códigos omitidos (' + errores.length + '):</strong><br>' + errores.slice(0, 5).join('<br>'));
@@ -521,12 +450,19 @@ $(document).ready(function() {
                     var json = typeof res === 'object' ? res : JSON.parse(res);
                     if (json.status === 'OK') {
                         $input.addClass('border-success bg-light text-success');
+                        var $tr = $input.closest('tr');
+                        var stNuevo = parseInt(json.stock_nuevo, 10) || 0;
+                        $tr.attr('data-stock', stNuevo);
+                        var badgeCrit = stNuevo <= 1 ? ' <span class="badge bg-danger ms-1">Crítico</span>' : '';
+                        $tr.find('td').eq(7).html(stNuevo + badgeCrit);
+                        $tr.toggleClass('table-danger fw-bold', stNuevo <= 1);
+                        $('#btnDeshacerConteo').prop('disabled', false);
                         setTimeout(function() {
                             $input.removeClass('border-success bg-light text-success');
                         }, 1500);
 
-                        // Salto automático de foco al siguiente input de conteo
-                        var $inputs = $('.input-conteo');
+                        // Salto automático de foco al siguiente input de conteo visible
+                        var $inputs = $('.input-conteo:visible');
                         var index = $inputs.index($input);
                         if (index + 1 < $inputs.length) {
                             $inputs.eq(index + 1).focus().select();
@@ -541,28 +477,5 @@ $(document).ready(function() {
         }
     });
 });
-
-// Función de ordenamiento ultrarrápida para tablas grandes
-var sortDirs = {};
-function sortTable(n) {
-  var tbody = document.getElementById("tbodyConteo");
-  if (!tbody) return;
-  var rows = Array.prototype.slice.call(tbody.rows);
-  var dir = sortDirs[n] === "asc" ? "desc" : "asc";
-  sortDirs[n] = dir;
-
-  rows.sort(function(a, b) {
-    var x = (a.cells[n] ? a.cells[n].textContent : "").trim().toLowerCase();
-    var y = (b.cells[n] ? b.cells[n].textContent : "").trim().toLowerCase();
-    var cmp = x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' });
-    return dir === "asc" ? cmp : -cmp;
-  });
-
-  var frag = document.createDocumentFragment();
-  for (var i = 0; i < rows.length; i++) {
-    frag.appendChild(rows[i]);
-  }
-  tbody.appendChild(frag);
-}
 </script>
 <?php include 'footer.php'; ?>

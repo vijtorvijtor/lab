@@ -1,20 +1,10 @@
 <?php
 require_once 'auth.php';
 require_once 'db.php';
+require_once 'helpers.php';
 
 $idNota = isset($_GET['id']) ? (int)$_GET['id'] : 0;
-$esAdmin = (isset($_SESSION['rol']) && in_array(strtolower($_SESSION['rol']), ['administrador', 'admin'], true));
-
-// Función de formato estricto sin eje: +0.00 / -0.00 Add +0.00
-function formatoGrad($e, $c, $ej, $a) {
-    $esfStr = ((float)$e >= 0 ? '+' : '-') . sprintf("%0.2f", abs((float)$e));
-    $cilStr = '-' . sprintf("%0.2f", abs((float)$c));
-    $g = "{$esfStr} / {$cilStr}";
-    if ((float)$a != 0.00) {
-        $g .= " Add +" . sprintf("%0.2f", abs((float)$a));
-    }
-    return $g;
-}
+$esAdmin = usuarioEsAdmin();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
     header('Content-Type: application/json; charset=utf-8');
@@ -65,7 +55,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
                 if ($tipo === 'mica') {
                     $idM = (int)$it['id_mica'];
                     $rowM = $micaInfo[$idM];
-                    $adiVal = ((float)$rowM['adi'] != 0.00) ? $rowM['adi'] : $rowM['grad_adi'];
+                    $adiVal = resolverAdiVal($rowM['adi'], $rowM['grad_adi']);
                     $grad = formatoGrad($rowM['esf'], $rowM['cil'], $rowM['eje'], $adiVal);
                     $descMica = "{$grad} | {$rowM['marca']} | {$rowM['tratamiento']}";
 
@@ -73,7 +63,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
                     $stmt->bind_param("iiisddds", $idNota, $idM, $cant, $descMica, $pUnit, $desc, $sub, $fecha);
                     $stmt->execute();
 
-                    $conn->query("UPDATE micas SET stock_actual = stock_actual - $cant WHERE id_mica = $idM");
+                    $stAnt = (int)$micaInfo[$idM]['stock_actual'];
+                    $stNuevo = $stAnt - $cant;
+                    $micaInfo[$idM]['stock_actual'] = $stNuevo;
+                    $conn->query("UPDATE micas SET stock_actual = $stNuevo WHERE id_mica = $idM");
+                    registrarMovimientoKardex($conn, $idM, 'salida', $cant, $stAnt, $stNuevo, "Venta en Nota #$idNota");
                 } else {
                     $tipoServ = trim($conn->real_escape_string($tipo));
                     $descServ = !empty($it['descripcion']) ? trim($conn->real_escape_string($it['descripcion'])) : $tipoServ;
@@ -101,16 +95,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
             if ($pData['tipo_partida'] === 'mica' && (int)$pData['id_mica'] > 0) {
                 $idM = (int)$pData['id_mica'];
                 $diffCant = $nuevaCant - (int)$pData['cantidad'];
-                if ($diffCant > 0) {
-                    $resSt = $conn->query("SELECT stock_actual FROM micas WHERE id_mica = $idM");
-                    $stRow = $resSt->fetch_assoc();
-                    if ((int)$stRow['stock_actual'] < $diffCant) {
-                        echo json_encode(['ok' => false, 'msg' => 'Stock insuficiente para aumentar la cantidad. Disponible: ' . $stRow['stock_actual']]);
-                        exit;
-                    }
+                $resSt = $conn->query("SELECT stock_actual FROM micas WHERE id_mica = $idM");
+                $stRow = $resSt ? $resSt->fetch_assoc() : ['stock_actual' => 0];
+                $stAnt = (int)($stRow['stock_actual'] ?? 0);
+                if ($diffCant > 0 && $stAnt < $diffCant) {
+                    echo json_encode(['ok' => false, 'msg' => 'Stock insuficiente para aumentar la cantidad. Disponible: ' . $stAnt]);
+                    exit;
                 }
                 if ($diffCant != 0) {
-                    $conn->query("UPDATE micas SET stock_actual = stock_actual - ($diffCant) WHERE id_mica = $idM");
+                    $stNuevo = $stAnt - $diffCant;
+                    $conn->query("UPDATE micas SET stock_actual = $stNuevo WHERE id_mica = $idM");
+                    $tipoK = $diffCant > 0 ? 'salida' : 'entrada';
+                    registrarMovimientoKardex($conn, $idM, $tipoK, abs($diffCant), $stAnt, $stNuevo, "Ajuste Admin en Nota #$idNota");
                 }
             }
             $stmtU = $conn->prepare("UPDATE partidas SET cantidad = ?, precio_unitario = ?, descuento_porcentaje = ?, subtotal = ?, fecha_partida = ? WHERE id_partida = ? AND id_nota = ?");
@@ -122,7 +118,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
         $resP = $conn->query("SELECT tipo_partida, id_mica, cantidad FROM partidas WHERE id_partida = $idPartida AND id_nota = $idNota");
         if ($pData = $resP->fetch_assoc()) {
             if ($pData['tipo_partida'] === 'mica' && (int)$pData['id_mica'] > 0) {
-                $conn->query("UPDATE micas SET stock_actual = stock_actual + " . (int)$pData['cantidad'] . " WHERE id_mica = " . (int)$pData['id_mica']);
+                $idM = (int)$pData['id_mica'];
+                $cantDev = (int)$pData['cantidad'];
+                $resSt = $conn->query("SELECT stock_actual FROM micas WHERE id_mica = $idM");
+                $stAnt = $resSt && ($rS = $resSt->fetch_assoc()) ? (int)$rS['stock_actual'] : 0;
+                $stNuevo = $stAnt + $cantDev;
+                $conn->query("UPDATE micas SET stock_actual = $stNuevo WHERE id_mica = $idM");
+                registrarMovimientoKardex($conn, $idM, 'entrada', $cantDev, $stAnt, $stNuevo, "Devolución por partida eliminada en Nota #$idNota");
             }
             $conn->query("DELETE FROM partidas WHERE id_partida = $idPartida AND id_nota = $idNota");
         }
@@ -165,7 +167,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
     $totalAbonosActual = (float)($resAb->fetch_assoc()['total_abonos'] ?? 0);
 
     $stocks = [];
-    $resStAll = $conn->query("SELECT id_mica, stock_actual FROM micas");
+    $resStAll = $conn->query("SELECT id_mica, stock_actual FROM micas WHERE stock_actual >= 0");
     while ($st = $resStAll->fetch_assoc()) {
         $stocks[(int)$st['id_mica']] = (int)$st['stock_actual'];
     }
@@ -182,89 +184,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
 
 include 'header.php';
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    // Procesamiento de Estado de Nota (fallback no-AJAX)
-    if (isset($_POST['update_estatus']) && $esAdmin) {
-        $nuevoEstatus = $_POST['estatus'];
-        $conn->query("UPDATE notas SET estatus = '$nuevoEstatus' WHERE id_nota = $idNota");
-    }
-
-if (isset($_POST['add_mica'])) {
-    $idMica = (int)$_POST['id_mica'];
-    $cantidad = (int)$_POST['cantidad'];
-    $precioUnitario = (float)$_POST['precio_unitario'];
-    $descuentoPorc = isset($_POST['descuento_porcentaje']) ? (float)$_POST['descuento_porcentaje'] : 0.00;
-    if ($descuentoPorc < 0) $descuentoPorc = 0.00;
-    if ($descuentoPorc > 100) $descuentoPorc = 100.00;
-
-    $subtotal = $cantidad * $precioUnitario * (1 - ($descuentoPorc / 100));
-
-    if ($cantidad > 0 && $idMica > 0) {
-        $resM = $conn->query("SELECT m.*, mar.nombre as marca, t.nombre as tratamiento, g.esf, g.cil, g.eje, g.adi as grad_adi
-                              FROM micas m
-                              JOIN marcas mar ON m.id_marca = mar.id_marca
-                              JOIN graduaciones g ON m.id_grad = g.id_grad
-                              JOIN tratamientos t ON m.id_tratamiento = t.id_tratamiento
-                              WHERE m.id_mica = $idMica");
-        if ($rowM = $resM->fetch_assoc()) {
-            $adiVal = ((float)$rowM['adi'] != 0.00) ? $rowM['adi'] : $rowM['grad_adi'];
-            $grad = formatoGrad($rowM['esf'], $rowM['cil'], $rowM['eje'], $adiVal);
-            $descMica = "{$grad} | {$rowM['marca']} | {$rowM['tratamiento']}";
-
-            $stmt = $conn->prepare("INSERT INTO partidas (id_nota, tipo_partida, id_mica, cantidad, descripcion, precio_unitario, descuento_porcentaje, subtotal, fecha_partida) VALUES (?, 'mica', ?, ?, ?, ?, ?, ?, NOW())");
-            $stmt->bind_param("iiisddd", $idNota, $idMica, $cantidad, $descMica, $precioUnitario, $descuentoPorc, $subtotal);
-            $stmt->execute();
-
-            // Reducir stock
-            $conn->query("UPDATE micas SET stock_actual = stock_actual - $cantidad WHERE id_mica = $idMica");
-        }
-    }
-}
-if (isset($_POST['add_servicio'])) {
-    $tipo = $_POST['tipo_servicio'];
-    $precio = (float)$_POST['precio'];
-    $descuentoServ = isset($_POST['descuento_servicio']) ? (float)$_POST['descuento_servicio'] : 0.00;
-    if ($descuentoServ < 0) $descuentoServ = 0.00;
-    if ($descuentoServ > 100) $descuentoServ = 100.00;
-    $subtotalServ = $precio * (1 - ($descuentoServ / 100));
-
-    $stmt = $conn->prepare("INSERT INTO partidas (id_nota, tipo_partida, descripcion, precio_unitario, descuento_porcentaje, subtotal, cantidad, fecha_partida) VALUES (?, '$tipo', '$tipo', ?, ?, ?, 1, NOW())");
-    $stmt->bind_param("iddd", $idNota, $precio, $descuentoServ, $subtotalServ);
-    $stmt->execute();
-}
-if (isset($_POST['add_abono'])) {
-    $monto = (float)$_POST['monto'];
-    $conn->query("INSERT INTO abonos (id_nota, monto, fecha, forma_pago) VALUES ($idNota, $monto, NOW(), 'Efectivo')");
-}
-if (isset($_POST['update_fecha_partida'])) {
-    $idPartida = (int)$_POST['id_partida'];
-    $nuevaFecha = $_POST['fecha_partida'];
-    if (!empty($nuevaFecha)) {
-        $stmtF = $conn->prepare("UPDATE partidas SET fecha_partida = ? WHERE id_partida = ? AND id_nota = ?");
-        $stmtF->bind_param("sii", $nuevaFecha, $idPartida, $idNota);
-        $stmtF->execute();
-    }
-}
-if (isset($_POST['del_partida']) && $esAdmin) {
-    $idPartida = (int)$_POST['id_partida'];
-    // Si es mica, devolver stock
-    $resP = $conn->query("SELECT tipo_partida, id_mica, cantidad FROM partidas WHERE id_partida = $idPartida AND id_nota = $idNota");
-    if ($pData = $resP->fetch_assoc()) {
-        if ($pData['tipo_partida'] === 'mica' && $pData['id_mica'] > 0) {
-            $conn->query("UPDATE micas SET stock_actual = stock_actual + " . (int)$pData['cantidad'] . " WHERE id_mica = " . (int)$pData['id_mica']);
-        }
-    }
-    $conn->query("DELETE FROM partidas WHERE id_partida = $idPartida AND id_nota = $idNota");
-}
-}
-
 // Obtener detalles de la nota
 $resNota = $conn->query("SELECT n.*, c.nombre as cliente, c.optica FROM notas n JOIN clientes c ON n.id_cliente = c.id_cliente WHERE n.id_nota = $idNota");
-$nota = $resNota->fetch_assoc();
+$nota = $resNota ? $resNota->fetch_assoc() : null;
 
-if (!$nota) { die("Nota no encontrada."); }
+if (!$nota) { die("<div class='alert alert-danger'>Nota no encontrada.</div>"); }
 
-$clienteLabel = (!empty($nota['optica']) ? htmlspecialchars($nota['optica']) . " - " . htmlspecialchars($nota['cliente']) : htmlspecialchars($nota['cliente']));
+$clienteLabel = formatoClienteLabel($nota['optica'], $nota['cliente'], false);
 
 // Obtener totales usando subtotal real con descuento
 $resTotales = $conn->query("SELECT SUM(IF(subtotal > 0, subtotal, (precio_unitario * cantidad * (1 - (descuento_porcentaje / 100))))) as total FROM partidas WHERE id_nota = $idNota");
@@ -336,18 +262,23 @@ $saldoPendiente = $totalVenta - $totalAbonos;
 
         <!-- Partidas ya guardadas en la nota -->
         <div class="card p-3 p-md-4 shadow-sm">
-            <h6 class="fw-bold text-secondary mb-2">📋 Partidas Guardadas en la Nota</h6>
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <h6 class="fw-bold text-secondary mb-0">📋 Partidas Guardadas en la Nota</h6>
+                <div style="min-width: 240px;">
+                    <input type="text" class="form-control form-control-sm" data-filter-table="#tablaPartidas" placeholder="🔍 Filtrar partidas guardadas...">
+                </div>
+            </div>
             <div class="table-responsive">
                 <table class="table table-hover align-middle tabla-responsiva-optica mb-0" id="tablaPartidas">
                     <thead class="table-light">
                         <tr>
-                            <th onclick="sortTable(0)" style="cursor:pointer;">Tipo</th>
-                            <th onclick="sortTable(1)" style="cursor:pointer; min-width:150px;">Descripción</th>
-                            <th class="text-center">Cant.</th>
-                            <th>P. Unitario</th>
-                            <th class="text-center">Desc. %</th>
-                            <th class="text-end">Subtotal</th>
-                            <th>Fecha</th>
+                            <th onclick="sortTable(0, 'tablaPartidas')">Tipo ↕</th>
+                            <th onclick="sortTable(1, 'tablaPartidas')" style="min-width:150px;">Descripción ↕</th>
+                            <th class="text-center" onclick="sortTable(2, 'tablaPartidas')">Cant. ↕</th>
+                            <th onclick="sortTable(3, 'tablaPartidas')">P. Unitario ↕</th>
+                            <th class="text-center" onclick="sortTable(4, 'tablaPartidas')">Desc. % ↕</th>
+                            <th class="text-end" onclick="sortTable(5, 'tablaPartidas')">Subtotal ↕</th>
+                            <th onclick="sortTable(6, 'tablaPartidas')">Fecha ↕</th>
                             <?php if($esAdmin): ?><th class="text-center">Acción (Admin)</th><?php endif; ?>
                         </tr>
                     </thead>
@@ -441,16 +372,6 @@ $saldoPendiente = $totalVenta - $totalAbonos;
         </div>
 
         <?php
-        $conn->query("CREATE TABLE IF NOT EXISTS servicios_catalogo (
-            id_servicio INT AUTO_INCREMENT PRIMARY KEY,
-            nombre VARCHAR(100) NOT NULL UNIQUE,
-            precio_base DECIMAL(10,2) NOT NULL DEFAULT 0.00
-        )");
-        $resCountServN = $conn->query("SELECT COUNT(*) as total FROM servicios_catalogo");
-        if ($resCountServN && $resCountServN->fetch_assoc()['total'] == 0) {
-            $conn->query("INSERT IGNORE INTO servicios_catalogo (nombre, precio_base) VALUES 
-                ('Bisel', 0.00), ('Reparacion', 0.00), ('Taladro', 0.00), ('Facetado', 0.00), ('Ranurado', 0.00)");
-        }
         $serviciosCat = [];
         $resServCat = $conn->query("SELECT * FROM servicios_catalogo ORDER BY id_servicio ASC");
         if ($resServCat) {
@@ -1078,33 +999,6 @@ $(document).ready(function() {
     });
 });
 
-function sortTable(n) {
-          var table = document.getElementById("tablaPartidas");
-          var rows, switching, i, x, y, shouldSwitch, dir, switchcount = 0;
-          switching = true;
-          dir = "asc";
-          while (switching) {
-            switching = false;
-            rows = table.rows;
-            for (i = 1; i < (rows.length - 1); i++) {
-              shouldSwitch = false;
-              x = rows[i].getElementsByTagName("TD")[n];
-              y = rows[i + 1].getElementsByTagName("TD")[n];
-              if (dir == "asc") {
-                if (x.innerHTML.toLowerCase() > y.innerHTML.toLowerCase()) { shouldSwitch = true; break; }
-              } else if (dir == "desc") {
-                if (x.innerHTML.toLowerCase() < y.innerHTML.toLowerCase()) { shouldSwitch = true; break; }
-              }
-            }
-            if (shouldSwitch) {
-              rows[i].parentNode.insertBefore(rows[i + 1], rows[i]);
-              switching = true;
-              switchcount ++;
-            } else {
-              if (switchcount == 0 && dir == "asc") { dir = "desc"; switching = true; }
-            }
-          }
-        }
     </script>
 <?php include 'footer.php'; ?>
 

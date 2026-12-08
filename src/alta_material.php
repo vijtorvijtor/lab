@@ -1,51 +1,24 @@
 <?php
 require_once 'auth.php';
 require_once 'db.php';
+require_once 'helpers.php';
 
 // Manejo AJAX para Crear Nueva Graduación al vuelo
 if (isset($_POST['ajax_add_grad'])) {
-    header('Content-Type: application/json; charset=utf-8');
     $esfRaw = isset($_POST['nueva_esf']) ? trim($_POST['nueva_esf']) : '';
     $cilRaw = isset($_POST['nuevo_cil']) ? trim($_POST['nuevo_cil']) : '';
 
     if ($esfRaw === '' || !is_numeric($esfRaw) || $cilRaw === '' || !is_numeric($cilRaw)) {
-        exit(json_encode(['status' => 'error', 'message' => 'Ingrese valores numéricos válidos para Esfera y Cilindro.']));
+        responderJSON(['status' => 'error', 'message' => 'Ingrese valores numéricos válidos para Esfera y Cilindro.']);
     }
 
-    // Redondear al múltiplo de 0.25 más cercano
-    $esf = round(((float)$esfRaw) * 4) / 4;
-    // El cilindro en laboratorio óptico se maneja siempre negativo (o 0.00)
-    $cil = -abs(round(((float)$cilRaw) * 4) / 4);
-    if (abs($cil) < 0.001) $cil = 0.00;
-
-    // Verificar si ya existe en graduaciones
-    $stmtG = $conn->prepare("SELECT id_grad, esf, cil, adi FROM graduaciones WHERE ABS(esf - ?) < 0.01 AND ABS(cil - ?) < 0.01 AND ABS(adi) < 0.01 LIMIT 1");
-    $stmtG->bind_param("dd", $esf, $cil);
-    $stmtG->execute();
-    $resG = $stmtG->get_result();
-
-    if ($rowG = $resG->fetch_assoc()) {
-        $idGrad = (int)$rowG['id_grad'];
-        $yaExistia = true;
-    } else {
-        $stmtInsG = $conn->prepare("INSERT INTO graduaciones (esf, cil, eje, adi) VALUES (?, ?, 0, 0.00)");
-        $stmtInsG->bind_param("dd", $esf, $cil);
-        $stmtInsG->execute();
-        $idGrad = (int)$stmtInsG->insert_id;
-        $yaExistia = false;
-    }
-
-    $esfStr = ($esf >= 0 ? '+' : '-') . sprintf("%0.2f", abs($esf));
-    $cilStr = '-' . sprintf("%0.2f", abs($cil));
-    $label = "{$esfStr} / {$cilStr}";
-
-    echo json_encode([
-        'status' => 'OK',
-        'id_grad' => $idGrad,
-        'label' => $label,
-        'ya_existia' => $yaExistia
+    $gradInfo = obtenerOCrearGraduacion($conn, $esfRaw, $cilRaw, 0.00);
+    responderJSON([
+        'status'     => 'OK',
+        'id_grad'    => $gradInfo['id_grad'],
+        'label'      => $gradInfo['label'],
+        'ya_existia' => $gradInfo['ya_existia']
     ]);
-    exit;
 }
 
 // Manejo AJAX para Guardar (UPSERT con suma de stock y bitácora)
@@ -95,10 +68,8 @@ if (isset($_POST['ajax'])) {
     }
 
     // Registrar en movimientos_inventario (kardex)
-    $stmtMov = $conn->prepare("INSERT INTO movimientos_inventario (id_mica, tipo_movimiento, cantidad, stock_anterior, stock_nuevo, fecha, comentarios) VALUES (?, 'entrada', ?, ?, ?, NOW(), ?)");
     $comentario = $esNuevo ? "Alta inicial de lote" : "Ingreso adicional por lotes";
-    $stmtMov->bind_param("iiiss", $id_mica, $cantidad, $stockAnterior, $stockNuevo, $comentario);
-    $stmtMov->execute();
+    registrarMovimientoKardex($conn, (int)$id_mica, 'entrada', $cantidad, $stockAnterior, $stockNuevo, $comentario);
 
     // Obtener descripción formateada para la tabla de recientes
     $resDesc = $conn->query("SELECT mar.nombre as marca, mat.nombre as material, t.nombre as tratamiento, g.esf, g.cil, g.eje, g.adi as grad_adi 
@@ -109,11 +80,8 @@ if (isset($_POST['ajax'])) {
                              JOIN graduaciones g ON m.id_grad = g.id_grad 
                              WHERE m.id_mica = $id_mica");
     $d = $resDesc->fetch_assoc();
-    $esfStr = ((float)$d['esf'] >= 0 ? '+' : '-') . sprintf("%0.2f", abs((float)$d['esf']));
-    $cilStr = '-' . sprintf("%0.2f", abs((float)$d['cil']));
-    $gradText = "{$esfStr} / {$cilStr}";
-    $adiVal = $requiereAdi ? (((float)$adi != 0.00) ? $adi : $d['grad_adi']) : 0.00;
-    if ((float)$adiVal != 0.00) $gradText .= " Add +" . sprintf("%0.2f", abs((float)$adiVal));
+    $adiVal = $requiereAdi ? resolverAdiVal($adi, $d['grad_adi']) : 0.00;
+    $gradText = formatoGrad($d['esf'], $d['cil'], $d['eje'], $adiVal);
 
     $descripcionCompleta = "{$d['marca']} | {$serie} | {$gradText} | {$d['material']} | {$d['tratamiento']} | {$vision} | Ubic: {$ubicacion}";
 
@@ -273,15 +241,15 @@ include 'header.php';
                     </div>
                     <div id="erroresCB" class="alert alert-warning py-2 px-3 small d-none mb-2"></div>
                     <div class="table-responsive" style="max-height: 230px; overflow-y: auto;">
-                        <table class="table table-sm table-bordered table-hover align-middle mb-0">
+                        <table class="table table-sm table-bordered table-hover align-middle mb-0" id="tablaPreviewCB">
                             <thead class="table-light sticky-top">
                                 <tr>
-                                    <th>Marca</th>
-                                    <th>Material</th>
-                                    <th>Tratamiento</th>
-                                    <th>Visión / Serie</th>
-                                    <th class="text-center">Graduación (Esf / Cil)</th>
-                                    <th class="text-center">Cantidad (Lote)</th>
+                                    <th onclick="sortTable(0, 'tablaPreviewCB')">Marca ↕</th>
+                                    <th onclick="sortTable(1, 'tablaPreviewCB')">Material ↕</th>
+                                    <th onclick="sortTable(2, 'tablaPreviewCB')">Tratamiento ↕</th>
+                                    <th onclick="sortTable(3, 'tablaPreviewCB')">Visión / Serie ↕</th>
+                                    <th class="text-center" onclick="sortTable(4, 'tablaPreviewCB')">Graduación (Esf / Cil) ↕</th>
+                                    <th class="text-center" onclick="sortTable(5, 'tablaPreviewCB')">Cantidad (Lote) ↕</th>
                                 </tr>
                             </thead>
                             <tbody id="tbodyPreviewCB">
@@ -304,17 +272,22 @@ include 'header.php';
 <div class="row">
     <div class="col-12">
         <div class="card p-4 shadow-sm">
-            <h5 class="mb-3">📋 Ingresos Recientes (Esta Sesión)</h5>
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <h5 class="mb-0">📋 Ingresos Recientes (Esta Sesión)</h5>
+                <div style="min-width: 260px;">
+                    <input type="text" class="form-control form-control-sm" data-filter-table="#tablaRecientes" placeholder="🔍 Filtrar ingresos recientes...">
+                </div>
+            </div>
             <div class="table-responsive">
                 <table class="table table-hover align-middle" id="tablaRecientes">
                     <thead class="table-dark">
                         <tr>
-                            <th>Hora</th>
-                            <th>Descripción Completa</th>
-                            <th class="text-center">Cant. Ingresada</th>
-                            <th class="text-center">Stock Anterior</th>
-                            <th class="text-center">Stock Resultante</th>
-                            <th class="text-center">Acción</th>
+                            <th onclick="sortTable(0, 'tablaRecientes')">Hora ↕</th>
+                            <th onclick="sortTable(1, 'tablaRecientes')">Descripción Completa ↕</th>
+                            <th class="text-center" onclick="sortTable(2, 'tablaRecientes')">Cant. Ingresada ↕</th>
+                            <th class="text-center" onclick="sortTable(3, 'tablaRecientes')">Stock Anterior ↕</th>
+                            <th class="text-center" onclick="sortTable(4, 'tablaRecientes')">Stock Resultante ↕</th>
+                            <th class="text-center" onclick="sortTable(5, 'tablaRecientes')">Acción ↕</th>
                         </tr>
                     </thead>
                     <tbody id="tbodyRecientes">
@@ -459,50 +432,10 @@ $(document).ready(function() {
 
     function procesarTextoCodigosBarras() {
         var rawText = $('#txtCodigosBarras').val() || '';
-        var tokens = typeof window.extraerTokensCB === 'function' ? window.extraerTokensCB(rawText) : [];
-
-        var mapaGrupos = {};
-        var errores = [];
-        var totalValidos = 0;
-
-        tokens.forEach(function(token) {
-            var res = window.decodificarCBUniversal(token);
-            if (!res.ok) {
-                errores.push(res.error);
-                return;
-            }
-            totalValidos++;
-            var key = [res.id_marca, res.id_material, res.id_tratamiento, res.vision, res.serie, res.esfStr, res.cilStr].join('|');
-            if (!mapaGrupos[key]) {
-                mapaGrupos[key] = {
-                    id_marca: res.id_marca,
-                    marca_nombre: res.marca_nombre,
-                    id_material: res.id_material,
-                    material_nombre: res.material_nombre,
-                    id_tratamiento: res.id_tratamiento,
-                    tratamiento_nombre: res.tratamiento_nombre,
-                    vision: res.vision,
-                    serie: res.serie,
-                    esf: res.esf,
-                    cil: res.cil,
-                    adi: res.adi || 0.00,
-                    esfStr: res.esfStr,
-                    cilStr: res.cilStr,
-                    gradLabel: res.gradLabel,
-                    cantidad: 0,
-                    codigo_ejemplo: res.codigo
-                };
-            }
-            mapaGrupos[key].cantidad++;
-        });
-
-        lotesSumarizadosCB = Object.values(mapaGrupos);
-        lotesSumarizadosCB.sort(function(a, b) {
-            if (a.marca_nombre !== b.marca_nombre) return a.marca_nombre.localeCompare(b.marca_nombre);
-            if (a.tratamiento_nombre !== b.tratamiento_nombre) return a.tratamiento_nombre.localeCompare(b.tratamiento_nombre);
-            if (b.esf !== a.esf) return b.esf - a.esf;
-            return b.cil - a.cil;
-        });
+        var sum = window.sumarizarTextoCB(rawText);
+        lotesSumarizadosCB = sum.lotes;
+        var errores = sum.errores;
+        var totalValidos = sum.totalValidos;
 
         if (errores.length > 0) {
             $('#erroresCB').removeClass('d-none').html('⚠️ <strong>Códigos omitidos (' + errores.length + '):</strong><br>' + errores.slice(0, 5).join('<br>'));

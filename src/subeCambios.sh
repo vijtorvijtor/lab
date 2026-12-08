@@ -2,6 +2,7 @@
 ./sube.sh .htaccess
 ./sube.sh auth.php
 ./sube.sh db.php
+./sube.sh helpers.php
 ./sube.sh login.php
 ./sube.sh header.php
 ./sube.sh menu.php

@@ -1,6 +1,7 @@
 <?php
 require_once 'auth.php';
 require_once 'db.php';
+require_once 'helpers.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -141,27 +142,15 @@ if (isset($_POST['ajax_procesar_lote_cb'])) {
             $id_tratamiento = (int)$item['id_tratamiento'];
             $vision = $conn->real_escape_string($item['vision'] ?? 'Monofocal');
             $serie = $conn->real_escape_string($item['serie'] ?? '1a');
-            $esf = round(((float)$item['esf']) * 4) / 4;
-            $cil = -abs(round(((float)$item['cil']) * 4) / 4);
-            if (abs($cil) < 0.001) $cil = 0.00;
-            $adi = isset($item['adi']) ? round(((float)$item['adi']) * 4) / 4 : 0.00;
             $cantidad = (int)$item['cantidad'];
-
             if ($cantidad < 0 || ($origen === 'alta' && $cantidad <= 0)) continue;
 
-            // 1. Buscar o crear graduación
-            $stmtG = $conn->prepare("SELECT id_grad FROM graduaciones WHERE ABS(esf - ?) < 0.01 AND ABS(cil - ?) < 0.01 AND ABS(adi - ?) < 0.01 LIMIT 1");
-            $stmtG->bind_param("ddd", $esf, $cil, $adi);
-            $stmtG->execute();
-            $resG = $stmtG->get_result();
-            if ($rowG = $resG->fetch_assoc()) {
-                $id_grad = (int)$rowG['id_grad'];
-            } else {
-                $stmtInsG = $conn->prepare("INSERT INTO graduaciones (esf, cil, eje, adi) VALUES (?, ?, 0, ?)");
-                $stmtInsG->bind_param("ddd", $esf, $cil, $adi);
-                $stmtInsG->execute();
-                $id_grad = (int)$stmtInsG->insert_id;
-            }
+            // 1. Buscar o crear graduación con helper unificado
+            $gradInfo = obtenerOCrearGraduacion($conn, $item['esf'] ?? 0, $item['cil'] ?? 0, $item['adi'] ?? 0);
+            $id_grad = $gradInfo['id_grad'];
+            $esf = $gradInfo['esf'];
+            $cil = $gradInfo['cil'];
+            $adi = $gradInfo['adi'];
 
             // 2. Verificar o insertar mica
             $stmtCheck = $conn->prepare("SELECT id_mica, stock_actual FROM micas WHERE id_grad = ? AND id_marca = ? AND id_material = ? AND id_tratamiento = ? AND vision = ? AND serie = ? AND ubicacion = ? AND ABS(adi - ?) < 0.01 LIMIT 1");
@@ -202,17 +191,10 @@ if (isset($_POST['ajax_procesar_lote_cb'])) {
                     $etiquetaModo = ($modoConteo === 'acumular') ? 'Conteo CB Acumulado' : 'Conteo CB Reemplazo';
                     $comentario = "$etiquetaModo (" . ($item['codigo_ejemplo'] ?? '') . ") Dif: " . ($diferencia > 0 ? '+' . $diferencia : $diferencia);
                 }
-                $stmtMov = $conn->prepare("INSERT INTO movimientos_inventario (id_mica, tipo_movimiento, cantidad, stock_anterior, stock_nuevo, fecha, comentarios) VALUES (?, ?, ?, ?, ?, NOW(), ?)");
-                $stmtMov->bind_param("isiiis", $id_mica, $tipoMov, $cantMov, $stockAnterior, $stockNuevo, $comentario);
-                $stmtMov->execute();
+                registrarMovimientoKardex($conn, $id_mica, $tipoMov, $cantMov, $stockAnterior, $stockNuevo, $comentario);
             }
 
-            $esfStr = ($esf >= 0 ? '+' : '-') . sprintf("%0.2f", abs($esf));
-            $cilStr = '-' . sprintf("%0.2f", abs($cil));
-            $gradText = "{$esfStr} / {$cilStr}";
-            if ($adi > 0.001) {
-                $gradText .= " Add +" . sprintf("%0.2f", $adi);
-            }
+            $gradText = formatoGrad($esf, $cil, 0, $adi);
             $descripcionCompleta = "{$marca_nombre} | {$serie} | {$gradText} | {$item['material_nombre']} | {$item['tratamiento_nombre']} | {$vision} | Ubic: {$ubicacion}";
 
             $resultados[] = [

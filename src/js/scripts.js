@@ -57,25 +57,147 @@ $(document).ready(function() {
         }
     });
 
-    $(document).on('keypress', '.cantidad-input', function(e) {
-        if (e.which == 13) {
-            e.preventDefault();
-            var $this = $(this);
-            var id_grad = $this.data('id');
-            var cantidad = $this.val();
-            if (cantidad > 0) {
-                var formData = $('#formInventario').serializeArray();
-                formData.push({name: 'id_grad', value: id_grad});
-                formData.push({name: 'cantidad', value: cantidad});
-                formData.push({name: 'ajax', value: 1});
-                $.post('alta_material.php', formData, function(res) {
-                    $this.addClass('border-success');
-                    $this.closest('tr').next().find('.cantidad-input').focus();
-                });
-            }
-        }
+    // Motor Universal de Filtrado Multi-Término (lógica && sin importar el orden)
+    $(document).on('input keyup', '[data-filter-table], #filtroNotas', function() {
+        var $input = $(this);
+        var targetSel = $input.attr('data-filter-table') || ($input.attr('id') === 'filtroNotas' ? '#tablaNotas' : '');
+        if (!targetSel) return;
+        window.filtrarTablaMultiTermino(targetSel, $input.val(), $input.attr('data-filter-count'));
     });
 });
+
+// ============================================================
+// MOTOR UNIVERSAL DE FILTRADO Y ORDENAMIENTO DE TABLAS
+// ============================================================
+window.filtrarTablaMultiTermino = function(tableSelector, rawQuery, countSelector) {
+    var $table = $(tableSelector);
+    if ($table.length === 0) return 0;
+    var $tbody = $table.find('tbody').first();
+    var termVal = (rawQuery || '').toLowerCase().trim();
+    var terms = termVal === '' ? [] : termVal.split(/\s+/);
+    var visibles = 0;
+
+    $tbody.find('tr').each(function() {
+        var $tr = $(this);
+        if ($tr.find('td[colspan]').length > 0 && $tr.attr('id') === 'trVacio') {
+            return;
+        }
+        var searchSource = $tr.attr('data-search');
+        if (typeof searchSource === 'undefined' || searchSource === '') {
+            searchSource = ($tr.text() || '').toLowerCase();
+        } else {
+            searchSource = searchSource.toLowerCase();
+        }
+        var match = true;
+        for (var i = 0; i < terms.length; i++) {
+            if (searchSource.indexOf(terms[i]) === -1) {
+                match = false;
+                break;
+            }
+        }
+        if (match) {
+            $tr.show();
+            visibles++;
+        } else {
+            $tr.hide();
+        }
+    });
+
+    if (countSelector) {
+        var $cnt = $(countSelector);
+        if ($cnt.length > 0) {
+            var sufijo = $cnt.attr('data-label') || 'registros';
+            $cnt.text(visibles + ' ' + sufijo);
+        }
+    }
+    return visibles;
+};
+
+window._sortDirs = window._sortDirs || {};
+window.sortTable = function(colIdx, tableRef) {
+    var table = null;
+    if (typeof tableRef === 'string') {
+        table = document.getElementById(tableRef.replace(/^#/, ''));
+    } else if (tableRef && tableRef.nodeName) {
+        table = tableRef.nodeName === 'TABLE' ? tableRef : tableRef.closest('table');
+    }
+    if (!table && typeof window.event !== 'undefined' && window.event && window.event.target) {
+        var th = window.event.target.closest ? window.event.target.closest('table') : null;
+        if (th) table = th;
+    }
+    if (!table) {
+        table = document.getElementById('tablaConteo') || document.getElementById('tablaNotas') || document.getElementById('tablaPartidas') || document.querySelector('table');
+    }
+    if (!table) return;
+
+    var tbody = table.tBodies && table.tBodies[0] ? table.tBodies[0] : table.querySelector('tbody');
+    if (!tbody) return;
+
+    var tableId = table.id || 'tbl_auto';
+    var dirKey = tableId + '_' + colIdx;
+    var dir = window._sortDirs[dirKey] === 'asc' ? 'desc' : 'asc';
+    window._sortDirs[dirKey] = dir;
+
+    var allRows = Array.prototype.slice.call(tbody.rows);
+    var sortableRows = [];
+    var emptyRows = [];
+
+    for (var i = 0; i < allRows.length; i++) {
+        var r = allRows[i];
+        if (r.cells.length <= 1 && r.querySelector('td[colspan]')) {
+            emptyRows.push(r);
+        } else {
+            sortableRows.push(r);
+        }
+    }
+
+    function extraerValorCelda(row, idx) {
+        var cell = row.cells[idx];
+        if (!cell) return '';
+        var dataVal = cell.getAttribute('data-sort');
+        if (dataVal !== null && dataVal !== '') return dataVal.trim();
+        var inp = cell.querySelector('input, select');
+        if (inp && inp.value !== '') return inp.value.trim();
+        return (cell.textContent || '').trim();
+    }
+
+    function parseNumeroOptico(str) {
+        // Limpiar símbolos de moneda, comas y porcentajes si es un número o monto
+        var limpio = str.replace(/[$,%\s]/g, '');
+        if (/^[+-]?\d+(\.\d+)?$/.test(limpio)) {
+            return parseFloat(limpio);
+        }
+        // Si es formato graduación "+1.25 / -0.50", ordenar por esfera primaria
+        var mGrad = str.match(/^([+-]?\d+\.\d{2})\s*\//);
+        if (mGrad) {
+            return parseFloat(mGrad[1]);
+        }
+        return NaN;
+    }
+
+    sortableRows.sort(function(a, b) {
+        var xRaw = extraerValorCelda(a, colIdx);
+        var yRaw = extraerValorCelda(b, colIdx);
+        var xNum = parseNumeroOptico(xRaw);
+        var yNum = parseNumeroOptico(yRaw);
+        var cmp = 0;
+        if (!isNaN(xNum) && !isNaN(yNum)) {
+            cmp = xNum - yNum;
+        } else {
+            cmp = xRaw.toLowerCase().localeCompare(yRaw.toLowerCase(), undefined, { numeric: true, sensitivity: 'base' });
+        }
+        return dir === 'asc' ? cmp : -cmp;
+    });
+
+    var frag = document.createDocumentFragment();
+    for (var j = 0; j < sortableRows.length; j++) {
+        frag.appendChild(sortableRows[j]);
+    }
+    for (var k = 0; k < emptyRows.length; k++) {
+        frag.appendChild(emptyRows[k]);
+    }
+    tbody.appendChild(frag);
+};
 
 // ============================================================
 // MOTOR CENTRAL UNIVERSAL DE CÓDIGOS DE BARRAS DE MICAS (CB)
@@ -297,4 +419,63 @@ window.extraerTokensCB = function(rawText) {
         }
     }
     return tokens;
+};
+
+// Agrupa y sumariza una lista de códigos de barras para Alta o Conteo Físico
+window.sumarizarTextoCB = function(rawText, ubicacionOpcional, stockLookupFn) {
+    var tokens = window.extraerTokensCB(rawText);
+    var mapa = {};
+    var errores = [];
+    var totalValidos = 0;
+
+    tokens.forEach(function(token) {
+        var res = window.decodificarCBUniversal(token);
+        if (!res.ok) {
+            errores.push(res.error);
+            return;
+        }
+        totalValidos++;
+        var parts = [res.id_marca, res.id_material, res.id_tratamiento, res.vision, res.serie, res.esfStr, res.cilStr];
+        if (ubicacionOpcional) parts.push(ubicacionOpcional);
+        var key = parts.join('|');
+
+        if (!mapa[key]) {
+            var stockSis = typeof stockLookupFn === 'function' ? (stockLookupFn(key) || 0) : 0;
+            mapa[key] = {
+                key: key,
+                id_marca: res.id_marca,
+                marca_nombre: res.marca_nombre,
+                id_material: res.id_material,
+                material_nombre: res.material_nombre,
+                id_tratamiento: res.id_tratamiento,
+                tratamiento_nombre: res.tratamiento_nombre,
+                vision: res.vision,
+                serie: res.serie,
+                esf: res.esf,
+                cil: res.cil,
+                adi: res.adi || 0.00,
+                esfStr: res.esfStr,
+                cilStr: res.cilStr,
+                gradLabel: res.gradLabel,
+                stock_sistema: stockSis,
+                cantidad: 0,
+                codigo_ejemplo: res.codigo
+            };
+        }
+        mapa[key].cantidad++;
+    });
+
+    var lotes = Object.values(mapa);
+    lotes.sort(function(a, b) {
+        if (a.marca_nombre !== b.marca_nombre) return a.marca_nombre.localeCompare(b.marca_nombre);
+        if (a.tratamiento_nombre !== b.tratamiento_nombre) return a.tratamiento_nombre.localeCompare(b.tratamiento_nombre);
+        if (b.esf !== a.esf) return b.esf - a.esf;
+        return b.cil - a.cil;
+    });
+
+    return {
+        lotes: lotes,
+        errores: errores,
+        totalValidos: totalValidos
+    };
 };
