@@ -5,9 +5,11 @@ require_once 'db.php';
 // Lógica de descarga CSV
 if (isset($_GET['export'])) {
     $tipo = $_GET['export'];
-    header('Content-Type: text/csv');
+    header('Content-Type: text/csv; charset=UTF-8');
     header('Content-Disposition: attachment; filename="reporte_'.$tipo.'.csv"');
     $output = fopen('php://output', 'w');
+    // BOM UTF-8 para que Excel reconozca acentos y caracteres especiales correctamente
+    fwrite($output, "\xEF\xBB\xBF");
 
     if ($tipo == 'ventas') {
         fputcsv($output, ['ID Nota', 'Cliente', 'Optica', 'Fecha Apertura', 'Estatus', 'Total Venta', 'Total Abonos', 'Saldo Pendiente']);
@@ -32,36 +34,37 @@ if (isset($_GET['export'])) {
             ]);
         }
     } elseif ($tipo == 'inventario') {
-        fputcsv($output, ['ID Mica', 'Graduación', 'Marca', 'Material', 'Tratamiento', 'Visión', 'Ubicación', 'Stock Actual', 'Conteo Físico', 'Estado Stock']);
-        $sql = "SELECT m.id_mica, g.esf, g.cil, g.eje, g.adi, mar.nombre as marca, mat.nombre as material, t.nombre as tratamiento, v.nombre as vision, m.ubicacion, m.stock_actual, m.conteo_fisico
+        fputcsv($output, ['ID Mica', 'Esfera', 'Cilindro', 'Adición', 'Marca', 'Material', 'Tratamiento', 'Visión', 'Serie', 'Ubicación', 'Stock Actual', 'Estado Stock']);
+        $sql = "SELECT m.id_mica, m.adi as mica_adi, g.esf, g.cil, g.eje, g.adi as grad_adi, mar.nombre as marca, mat.nombre as material, t.nombre as tratamiento, m.vision, m.serie, m.ubicacion, m.stock_actual
                 FROM micas m
                 JOIN graduaciones g ON m.id_grad = g.id_grad
                 JOIN marcas mar ON m.id_marca = mar.id_marca
                 JOIN materiales mat ON m.id_material = mat.id_material
                 JOIN tratamientos t ON m.id_tratamiento = t.id_tratamiento
-                JOIN visiones v ON m.id_vision = v.id_vision
                 ORDER BY mar.nombre ASC, g.esf ASC";
         $res = $conn->query($sql);
-        while($r = $res->fetch_assoc()) {
-            $esfStr = ((float)$r['esf'] >= 0 ? '+' : '-') . sprintf("%0.2f", abs((float)$r['esf']));
-            $cilStr = '-' . sprintf("%0.2f", abs((float)$r['cil']));
-            $grad = "{$esfStr} / {$cilStr}";
-            if ((float)$r['adi'] != 0.00) {
-                $grad .= " Add +" . sprintf("%0.2f", abs((float)$r['adi']));
+        if ($res) {
+            while($r = $res->fetch_assoc()) {
+                $esfStr = ((float)$r['esf'] >= 0 ? '+' : '-') . sprintf("%0.2f", abs((float)$r['esf']));
+                $cilStr = '-' . sprintf("%0.2f", abs((float)$r['cil']));
+                $adiVal = ((float)$r['mica_adi'] != 0.00) ? $r['mica_adi'] : $r['grad_adi'];
+                $adiStr = ((float)$adiVal != 0.00) ? ('+' . sprintf("%0.2f", abs((float)$adiVal))) : '';
+                $alerta = ((int)$r['stock_actual'] <= 1) ? 'CRÍTICO (<=1)' : 'NORMAL';
+                fputcsv($output, [
+                    $r['id_mica'],
+                    $esfStr,
+                    $cilStr,
+                    $adiStr,
+                    $r['marca'],
+                    $r['material'],
+                    $r['tratamiento'],
+                    $r['vision'],
+                    $r['serie'],
+                    $r['ubicacion'],
+                    $r['stock_actual'],
+                    $alerta
+                ]);
             }
-            $alerta = ((int)$r['stock_actual'] <= 1) ? 'CRÍTICO (<=1)' : 'NORMAL';
-            fputcsv($output, [
-                $r['id_mica'],
-                $grad,
-                $r['marca'],
-                $r['material'],
-                $r['tratamiento'],
-                $r['vision'],
-                $r['ubicacion'],
-                $r['stock_actual'],
-                $r['conteo_fisico'] ?? $r['stock_actual'],
-                $alerta
-            ]);
         }
     }
     exit;

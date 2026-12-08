@@ -366,7 +366,7 @@ $saldoPendiente = $totalVenta - $totalAbonos;
                     <option value="">Seleccione mica...</option>
                     <?php
                     $micasCatalogo = [];
-                    $m = $conn->query("SELECT m.*, mar.nombre as marca, t.nombre as tratamiento, g.esf, g.cil, g.eje, g.adi as grad_adi
+                    $m = $conn->query("SELECT m.*, mar.nombre as marca, t.nombre as tratamiento, t.precio_base as precio_tratamiento, g.esf, g.cil, g.eje, g.adi as grad_adi
                                        FROM micas m
                                        JOIN marcas mar ON m.id_marca = mar.id_marca
                                        JOIN graduaciones g ON m.id_grad = g.id_grad
@@ -378,7 +378,7 @@ $saldoPendiente = $totalVenta - $totalAbonos;
                         $grad = formatoGrad($r['esf'], $r['cil'], $r['eje'], $adiVal);
                         $baseLabel = "{$r['marca']} | {$r['tratamiento']} | {$grad}";
                         $descPartida = "{$grad} | {$r['marca']} | {$r['tratamiento']}";
-                        $pUnit = (float)($r['precio_venta'] > 0 ? $r['precio_venta'] : 0.00);
+                        $pUnit = (float)($r['precio_tratamiento'] > 0 ? $r['precio_tratamiento'] : ($r['precio_venta'] ?? 0.00));
                         $st = (int)$r['stock_actual'];
                         $idM = (int)$r['id_mica'];
                         $micasCatalogo[$idM] = [
@@ -425,13 +425,38 @@ $saldoPendiente = $totalVenta - $totalAbonos;
             </form>
         </div>
 
+        <?php
+        $conn->query("CREATE TABLE IF NOT EXISTS servicios_catalogo (
+            id_servicio INT AUTO_INCREMENT PRIMARY KEY,
+            nombre VARCHAR(100) NOT NULL UNIQUE,
+            precio_base DECIMAL(10,2) NOT NULL DEFAULT 0.00
+        )");
+        $resCountServN = $conn->query("SELECT COUNT(*) as total FROM servicios_catalogo");
+        if ($resCountServN && $resCountServN->fetch_assoc()['total'] == 0) {
+            $conn->query("INSERT IGNORE INTO servicios_catalogo (nombre, precio_base) VALUES 
+                ('Bisel', 0.00), ('Reparacion', 0.00), ('Taladro', 0.00), ('Facetado', 0.00), ('Ranurado', 0.00)");
+        }
+        $serviciosCat = [];
+        $resServCat = $conn->query("SELECT * FROM servicios_catalogo ORDER BY id_servicio ASC");
+        if ($resServCat) {
+            while ($sc = $resServCat->fetch_assoc()) {
+                $serviciosCat[] = $sc;
+            }
+        }
+        $precioPrimerServ = isset($serviciosCat[0]) ? number_format((float)$serviciosCat[0]['precio_base'], 2, '.', '') : '0.00';
+        ?>
         <div class="card p-3 p-md-4 shadow-sm mb-3">
-            <h5 class="fw-bold mb-2">🔧 Agregar Servicio</h5>
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h5 class="fw-bold mb-0">🔧 Agregar Servicio</h5>
+                <a href="catalogos.php" class="btn btn-sm btn-outline-secondary py-0 px-2 small" title="Configurar precios base">⚙️ Precios</a>
+            </div>
             <form class="d-flex flex-column gap-2" id="formServicioNota" onsubmit="return false;">
                 <select name="tipo_servicio" id="selTipoServicio" class="form-select">
-                    <option value="Bisel">Bisel</option><option value="Reparacion">Reparación</option>
-                    <option value="Taladro">Taladro</option><option value="Facetado">Facetado</option>
-                    <option value="Ranurado">Ranurado</option>
+                    <?php foreach ($serviciosCat as $sc): ?>
+                        <option value="<?php echo htmlspecialchars($sc['nombre'], ENT_QUOTES); ?>" data-precio="<?php echo number_format((float)$sc['precio_base'], 2, '.', ''); ?>">
+                            <?php echo htmlspecialchars($sc['nombre']); ?> ($<?php echo number_format((float)$sc['precio_base'], 2); ?>)
+                        </option>
+                    <?php endforeach; ?>
                 </select>
                 <div class="row g-2">
                     <div class="col-4">
@@ -440,7 +465,7 @@ $saldoPendiente = $totalVenta - $totalAbonos;
                     </div>
                     <div class="col-8">
                         <label class="small text-muted">Precio Unitario ($):</label>
-                        <input type="number" name="precio" id="servPrecio" class="form-control text-end" step="0.01" placeholder="Precio" value="0.00" required>
+                        <input type="number" name="precio" id="servPrecio" class="form-control text-end" step="0.01" placeholder="Precio" value="<?php echo $precioPrimerServ; ?>" required>
                     </div>
                 </div>
                 <div class="row g-2">
@@ -733,6 +758,14 @@ $(document).ready(function() {
         recalcularMica();
     });
 
+    $('#selTipoServicio').on('change', function() {
+        var pBase = $(this).find(':selected').data('precio');
+        if (typeof pBase !== 'undefined') {
+            $('#servPrecio').val(parseFloat(pBase).toFixed(2));
+        }
+        recalcularServicio();
+    });
+
     $('#micaCantidad, #micaPrecio, #micaDescuento').on('input change keyup', recalcularMica);
     $('#servCantidad, #servPrecio, #servDescuento').on('input change keyup', recalcularServicio);
     recalcularMica();
@@ -792,7 +825,8 @@ $(document).ready(function() {
         });
 
         $('#servCantidad').val('1');
-        $('#servPrecio').val('0.00');
+        var pBase = $('#selTipoServicio').find(':selected').data('precio') || '0.00';
+        $('#servPrecio').val(parseFloat(pBase).toFixed(2));
         $('#servDescuento').val('0');
         recalcularServicio();
         renderPendientes();
