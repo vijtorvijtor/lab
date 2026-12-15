@@ -289,180 +289,176 @@ $saldoPendiente = $totalVenta - $totalAbonos;
     </div>
 
     <div class="col-lg-4 order-1 order-lg-2">
-        <div class="card p-3 p-md-4 shadow-sm mb-3 border-primary">
-            <h5 class="text-primary fw-bold mb-2">👓 Agregar Mica</h5>
-            <div class="mb-3 p-2 bg-light border border-primary rounded">
-                <label class="small fw-bold text-primary mb-1">🔫 Escanear Código de Barras (Pistola):</label>
-                <div class="input-group input-group-sm">
-                    <input type="text" id="inpPistolaCB" class="form-control font-monospace" placeholder="Pistolea el sobre aquí y presiona Enter..." autocomplete="off">
-                    <button type="button" id="btnPistolaCB" class="btn btn-primary fw-bold">Agregar</button>
-                </div>
-                <div id="feedbackPistolaCB" class="small mt-1 d-none"></div>
+        <div class="card shadow-sm border-0 mb-3">
+            <div class="card-header bg-primary text-white">
+                <h5 class="fw-bold mb-0">👓 Agregar Mica</h5>
             </div>
-            <form id="formMicaNota" onsubmit="return false;">
-                <label class="small text-muted mb-1">O selecciona manualmente (Marca | Tratamiento | Graduación | Stock):</label>
-                <select name="id_mica" id="selMica" class="select-filtrable form-select" required>
-                    <option value="">Seleccione mica...</option>
-                    <?php
-                    $micasCatalogo = [];
-                    $m = $conn->query("SELECT m.*, mar.nombre as marca, t.nombre as tratamiento, t.precio_base as precio_tratamiento, g.esf, g.cil, g.eje, g.adi as grad_adi
-                                       FROM micas m
-                                       JOIN marcas mar ON m.id_marca = mar.id_marca
-                                       JOIN graduaciones g ON m.id_grad = g.id_grad
-                                       JOIN tratamientos t ON m.id_tratamiento = t.id_tratamiento
-                                       WHERE m.stock_actual > 0
-                                       ORDER BY mar.nombre ASC, t.nombre ASC, g.esf ASC");
-                    while($r = $m->fetch_assoc()) {
-                        $adiVal = ((float)$r['adi'] != 0.00) ? $r['adi'] : $r['grad_adi'];
-                        $grad = formatoGrad($r['esf'], $r['cil'], $r['eje'], $adiVal);
-                        $baseLabel = "{$r['marca']} | {$r['tratamiento']} | {$grad}";
-                        $descPartida = "{$grad} | {$r['marca']} | {$r['tratamiento']}";
-                        $pUnit = (float)($r['precio_tratamiento'] > 0 ? $r['precio_tratamiento'] : ($r['precio_venta'] ?? 0.00));
-                        $st = (int)$r['stock_actual'];
-                        $idM = (int)$r['id_mica'];
-                        $esfFmt = ((float)$r['esf'] >= 0 ? '+' : '-') . sprintf('%0.2f', abs((float)$r['esf']));
-                        $cilFmt = '-' . sprintf('%0.2f', abs((float)$r['cil']));
-                        $micasCatalogo[$idM] = [
-                            'id_mica' => $idM,
-                            'id_marca' => (int)$r['id_marca'],
-                            'id_material' => (int)$r['id_material'],
-                            'id_tratamiento' => (int)$r['id_tratamiento'],
-                            'esf_str' => $esfFmt,
-                            'cil_str' => $cilFmt,
-                            'base_label' => $baseLabel,
-                            'desc_partida' => $descPartida,
-                            'precio' => $pUnit,
-                            'stock_db' => $st
-                        ];
-                        echo "<option value='{$idM}' data-precio='{$pUnit}' data-base='" . htmlspecialchars($baseLabel, ENT_QUOTES) . "' data-desc='" . htmlspecialchars($descPartida, ENT_QUOTES) . "'>{$baseLabel} (Stock: {$st})</option>";
-                    }
-                    ?>
-                </select>
-                <div class="small mt-1 text-end" id="infoStockDisponible"></div>
-
-                <div class="row mt-3 g-2">
-                    <div class="col-4">
-                        <label class="small text-muted">Cantidad:</label>
-                        <input type="number" name="cantidad" id="micaCantidad" class="form-control text-center" value="1" min="1" required>
+            <div class="card-body">
+                <div class="mb-3 p-2 bg-light border border-primary rounded">
+                    <label class="small fw-bold text-primary mb-1">🔫 Escanear Código de Barras:</label>
+                    <div class="input-group input-group-sm">
+                        <input type="text" id="inpPistolaCB" class="form-control font-monospace" placeholder="Pistolea sobre y Enter..." autocomplete="off">
+                        <button type="button" id="btnPistolaCB" class="btn btn-primary fw-bold">Agregar</button>
                     </div>
-                    <div class="col-8">
-                        <label class="small text-muted">Precio Unitario ($):</label>
-                        <input type="number" step="0.01" name="precio_unitario" id="micaPrecio" class="form-control text-end" value="0.00" required>
-                    </div>
+                    <div id="feedbackPistolaCB" class="small mt-1 d-none"></div>
                 </div>
+                <form id="formMicaNota" onsubmit="return false;">
+                    <label class="small text-muted mb-1">O selecciona manualmente:</label>
+                    <select name="id_mica" id="selMica" class="select-filtrable form-select" required>
+                        <option value="">Seleccione mica...</option>
+                        <?php
+                        $micasCatalogo = [];
+                        $m = $conn->query("SELECT m.*, mar.nombre as marca, t.nombre as tratamiento, t.precio_base as precio_tratamiento, g.esf, g.cil, g.eje, g.adi as grad_adi
+                                           FROM micas m
+                                           JOIN marcas mar ON m.id_marca = mar.id_marca
+                                           JOIN graduaciones g ON m.id_grad = g.id_grad
+                                           JOIN tratamientos t ON m.id_tratamiento = t.id_tratamiento
+                                           WHERE m.stock_actual > 0
+                                           ORDER BY mar.nombre ASC, t.nombre ASC, g.esf ASC");
+                        while($r = $m->fetch_assoc()) {
+                            $adiVal = ((float)$r['adi'] != 0.00) ? $r['adi'] : $r['grad_adi'];
+                            $grad = formatoGrad($r['esf'], $r['cil'], $r['eje'], $adiVal);
+                            $baseLabel = "{$r['marca']} | {$r['tratamiento']} | {$grad}";
+                            $descPartida = "{$grad} | {$r['marca']} | {$r['tratamiento']}";
+                            $pUnit = (float)($r['precio_tratamiento'] > 0 ? $r['precio_tratamiento'] : ($r['precio_venta'] ?? 0.00));
+                            $st = (int)$r['stock_actual'];
+                            $idM = (int)$r['id_mica'];
+                            $esfFmt = ((float)$r['esf'] >= 0 ? '+' : '-') . sprintf('%0.2f', abs((float)$r['esf']));
+                            $cilFmt = '-' . sprintf('%0.2f', abs((float)$r['cil']));
+                            $micasCatalogo[$idM] = [
+                                'id_mica' => $idM,
+                                'id_marca' => (int)$r['id_marca'],
+                                'id_material' => (int)$r['id_material'],
+                                'id_tratamiento' => (int)$r['id_tratamiento'],
+                                'esf_str' => $esfFmt,
+                                'cil_str' => $cilFmt,
+                                'adi_val' => round((float)$adiVal, 2),
+                                'base_label' => $baseLabel,
+                                'desc_partida' => $descPartida,
+                                'precio' => $pUnit,
+                                'stock_db' => $st
+                            ];
+                            echo "<option value='{$idM}' data-precio='{$pUnit}' data-base='" . htmlspecialchars($baseLabel, ENT_QUOTES) . "' data-desc='" . htmlspecialchars($descPartida, ENT_QUOTES) . "'>{$baseLabel} (Stock: {$st})</option>";
+                        }
+                        ?>
+                    </select>
+                    <div class="small mt-1 text-end" id="infoStockDisponible"></div>
 
-                <div class="row mt-2 g-2">
-                    <div class="col-6">
-                        <label class="small text-muted">Descuento (%):</label>
-                        <div class="input-group">
-                            <input type="number" step="1" min="0" max="100" name="descuento_porcentaje" id="micaDescuento" class="form-control text-center" value="0">
-                            <span class="input-group-text">%</span>
+                    <div class="row mt-3 g-2">
+                        <div class="col-4">
+                            <label class="small text-muted">Cantidad:</label>
+                            <input type="number" name="cantidad" id="micaCantidad" class="form-control text-center" value="1" min="1" required>
+                        </div>
+                        <div class="col-8">
+                            <label class="small text-muted">Precio Unitario ($):</label>
+                            <input type="number" step="0.01" name="precio_unitario" id="micaPrecio" class="form-control text-end" value="0.00" required>
                         </div>
                     </div>
-                    <div class="col-6">
-                        <label class="small text-muted">Precio Final ($):</label>
-                        <input type="text" id="micaPrecioFinal" class="form-control text-end fw-bold text-success bg-light" value="$0.00" readonly>
-                    </div>
-                </div>
 
-                <div class="mt-3">
-                    <button type="button" id="btnAgregarMicaLista" class="btn btn-primary w-100 fw-bold">+ Agregar a Lista por Guardar</button>
-                </div>
-            </form>
+                    <div class="row mt-2 g-2">
+                        <div class="col-6">
+                            <label class="small text-muted">Descuento (%):</label>
+                            <div class="input-group">
+                                <input type="number" step="1" min="0" max="100" name="descuento_porcentaje" id="micaDescuento" class="form-control text-center" value="0">
+                                <span class="input-group-text">%</span>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <label class="small text-muted">Precio Final ($):</label>
+                            <input type="text" id="micaPrecioFinal" class="form-control text-end fw-bold text-success bg-light" value="$0.00" readonly>
+                        </div>
+                    </div>
+
+                    <div class="mt-3">
+                        <button type="button" id="btnAgregarMicaLista" class="btn btn-primary w-100 fw-bold">+ Agregar a Lista</button>
+                    </div>
+                </form>
+            </div>
         </div>
 
-        <?php
-        $serviciosCat = [];
-        $resServCat = $conn->query("SELECT * FROM servicios_catalogo ORDER BY id_servicio ASC");
-        if ($resServCat) {
-            while ($sc = $resServCat->fetch_assoc()) {
-                $serviciosCat[] = $sc;
-            }
-        }
-        $precioPrimerServ = isset($serviciosCat[0]) ? number_format((float)$serviciosCat[0]['precio_base'], 2, '.', '') : '0.00';
-        ?>
-        <div class="card p-3 p-md-4 shadow-sm mb-3">
-            <div class="d-flex justify-content-between align-items-center mb-2">
-                <h5 class="fw-bold mb-0">🔧 Agregar Servicio</h5>
-                <a href="catalogos.php" class="btn btn-sm btn-outline-secondary py-0 px-2 small" title="Configurar precios base">⚙️ Precios</a>
-            </div>
-            <form class="d-flex flex-column gap-2" id="formServicioNota" onsubmit="return false;">
-                <select name="tipo_servicio" id="selTipoServicio" class="form-select">
-                    <?php foreach ($serviciosCat as $sc): ?>
-                        <option value="<?php echo htmlspecialchars($sc['nombre'], ENT_QUOTES); ?>" data-precio="<?php echo number_format((float)$sc['precio_base'], 2, '.', ''); ?>">
-                            <?php echo htmlspecialchars($sc['nombre']); ?> ($<?php echo number_format((float)$sc['precio_base'], 2); ?>)
-                        </option>
-                    <?php endforeach; ?>
-                </select>
-                <div class="row g-2">
-                    <div class="col-4">
-                        <label class="small text-muted">Cantidad:</label>
-                        <input type="number" name="cantidad_servicio" id="servCantidad" class="form-control text-center" value="1" min="1" required>
+        <div class="card shadow-sm border-0 mb-3">
+            <div class="card-header bg-warning text-dark fw-bold">🔧 Agregar Servicio</div>
+            <div class="card-body">
+                <form class="d-flex flex-column gap-2" id="formServicioNota" onsubmit="return false;">
+                    <select name="tipo_servicio" id="selTipoServicio" class="form-select">
+                        <?php foreach ($serviciosCat as $sc): ?>
+                            <option value="<?php echo htmlspecialchars($sc['nombre'], ENT_QUOTES); ?>" data-precio="<?php echo number_format((float)$sc['precio_base'], 2, '.', ''); ?>">
+                                <?php echo htmlspecialchars($sc['nombre']); ?> ($<?php echo number_format((float)$sc['precio_base'], 2); ?>)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                    <div class="row g-2">
+                        <div class="col-4">
+                            <label class="small text-muted">Cant:</label>
+                            <input type="number" name="cantidad_servicio" id="servCantidad" class="form-control text-center" value="1" min="1" required>
+                        </div>
+                        <div class="col-8">
+                            <label class="small text-muted">P.Unit ($):</label>
+                            <input type="number" name="precio" id="servPrecio" class="form-control text-end" step="0.01" value="<?php echo $precioPrimerServ; ?>" required>
+                        </div>
                     </div>
-                    <div class="col-8">
-                        <label class="small text-muted">Precio Unitario ($):</label>
-                        <input type="number" name="precio" id="servPrecio" class="form-control text-end" step="0.01" placeholder="Precio" value="<?php echo $precioPrimerServ; ?>" required>
-                    </div>
-                </div>
-                <div class="row g-2">
-                    <div class="col-6">
-                        <label class="small text-muted">Desc (%):</label>
-                        <div class="input-group">
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <label class="small text-muted">Desc (%):</label>
                             <input type="number" step="1" min="0" max="100" name="descuento_servicio" id="servDescuento" class="form-control text-center" value="0">
-                            <span class="input-group-text">%</span>
+                        </div>
+                        <div class="col-6">
+                            <label class="small text-muted">Final ($):</label>
+                            <input type="text" id="servPrecioFinal" class="form-control text-end fw-bold text-success bg-light" value="$0.00" readonly>
                         </div>
                     </div>
-                    <div class="col-6">
-                        <label class="small text-muted">Precio Final ($):</label>
-                        <input type="text" id="servPrecioFinal" class="form-control text-end fw-bold text-success bg-light" value="$0.00" readonly>
-                    </div>
+                    <button type="button" id="btnAgregarServLista" class="btn btn-warning fw-bold mt-1">+ Agregar Servicio</button>
+                </form>
+            </div>
+        </div>
+
+        <div class="card shadow-sm border-0 mb-3 border-start border-4 border-success">
+            <div class="card-body">
+                <h5 class="fw-bold mb-3">📊 Resumen</h5>
+                <div class="d-flex justify-content-between mb-1">
+                    <span class="text-muted">Guardado:</span>
+                    <span id="resTotalGuardado" class="fw-bold">$<?php echo number_format($totalVenta, 2); ?></span>
                 </div>
-                <button type="button" id="btnAgregarServLista" class="btn btn-warning fw-bold mt-1">+ Agregar Servicio a Lista</button>
-            </form>
-        </div>
-
-        <div class="card p-3 p-md-4 shadow-sm mb-3 border-success">
-            <h5 class="fw-bold mb-2">📊 Resumen en Tiempo Real</h5>
-            <div class="d-flex justify-content-between small text-muted mb-1">
-                <span>Guardado en Nota:</span>
-                <span id="resTotalGuardado">$<?php echo number_format($totalVenta, 2); ?></span>
-            </div>
-            <div class="d-flex justify-content-between small text-warning-emphasis mb-1" id="rowResumenPendiente" style="display:none;">
-                <span>+ Por Guardar (en lista):</span>
-                <span id="resTotalPendiente">$0.00</span>
-            </div>
-            <div class="d-flex justify-content-between fw-bold border-top pt-1 mb-1">
-                <span>Total Proyectado:</span>
-                <span id="resTotalProyectado">$<?php echo number_format($totalVenta, 2); ?></span>
-            </div>
-            <div class="d-flex justify-content-between text-success mb-2">
-                <span>Pagado (Abonos):</span>
-                <span id="resTotalPagado">$<?php echo number_format($totalAbonos, 2); ?></span>
-            </div>
-            <div class="d-flex justify-content-between align-items-center bg-light p-2 rounded">
-                <span class="fw-bold">Saldo Pendiente:</span>
-                <h4 class="text-primary mb-0 fw-bold" id="resSaldoPendiente">$<?php echo number_format($saldoPendiente, 2); ?></h4>
+                <div class="d-flex justify-content-between mb-1 text-warning" id="rowResumenPendiente" style="display:none;">
+                    <span class="fw-bold">+ Pendiente:</span>
+                    <span id="resTotalPendiente" class="fw-bold">$0.00</span>
+                </div>
+                <div class="d-flex justify-content-between border-top pt-2 mb-1">
+                    <span class="fw-bold">Total:</span>
+                    <span id="resTotalProyectado" class="fw-bold fs-5">$<?php echo number_format($totalVenta, 2); ?></span>
+                </div>
+                <div class="d-flex justify-content-between text-success">
+                    <span class="fw-bold">Pagado:</span>
+                    <span id="resTotalPagado" class="fw-bold fs-5">$<?php echo number_format($totalAbonos, 2); ?></span>
+                </div>
+                <hr>
+                <div class="d-flex justify-content-between align-items-center bg-light p-2 rounded">
+                    <span class="fw-bold">Saldo:</span>
+                    <h4 class="text-primary mb-0 fw-bold" id="resSaldoPendiente">$<?php echo number_format($saldoPendiente, 2); ?></h4>
+                </div>
             </div>
         </div>
 
-        <div class="card p-3 p-md-4 shadow-sm mb-3">
-            <h5 class="fw-bold mb-2">💵 Registrar Abono</h5>
-            <form id="formAbonoAjax" class="d-flex gap-2" onsubmit="return false;">
-                <input type="number" name="monto" id="inputMontoAbono" class="form-control" step="0.01" min="0.01" placeholder="Monto $" required>
-                <button type="submit" class="btn btn-success fw-bold px-3">Pagar</button>
-            </form>
+        <div class="card shadow-sm border-0 mb-3">
+            <div class="card-body">
+                <h5 class="fw-bold mb-3">💵 Registrar Abono</h5>
+                <form id="formAbonoAjax" class="d-flex gap-2">
+                    <input type="number" name="monto" id="inputMontoAbono" class="form-control" step="0.01" min="0.01" placeholder="Monto $" required>
+                    <button type="submit" class="btn btn-success fw-bold px-3">Pagar</button>
+                </form>
+            </div>
         </div>
 
         <?php if($esAdmin): ?>
-        <form id="formEstatusAjax" class="card p-3 shadow-sm mb-3" onsubmit="return false;">
+        <form id="formEstatusAjax" class="card shadow-sm border-0 p-3 mb-3">
             <label class="fw-bold small mb-1">Estado de Nota (Admin):</label>
-            <div class="d-flex gap-2">
+            <div class="input-group">
                 <select name="estatus" id="selEstatusNota" class="form-select">
                     <option value="abierta" <?php echo $nota['estatus'] == 'abierta' ? 'selected' : ''; ?>>Abierta</option>
                     <option value="cerrada" <?php echo $nota['estatus'] == 'cerrada' ? 'selected' : ''; ?>>Cerrada</option>
                     <option value="cancelada" <?php echo $nota['estatus'] == 'cancelada' ? 'selected' : ''; ?>>Cancelada</option>
                 </select>
-                <button type="submit" class="btn btn-warning fw-bold">Guardar</button>
+                <button type="submit" class="btn btn-warning fw-bold">💾</button>
             </div>
         </form>
         <?php endif; ?>
@@ -725,25 +721,28 @@ $(document).ready(function() {
             return;
         }
 
-        // Buscar la mica decodificada en CATALOGO_MICAS (priorizando coincidencia exacta con material, o por marca+tratamiento+graduación)
-        var idMicaEncontrada = 0;
-        for (var idKey in CATALOGO_MICAS) {
-            var m = CATALOGO_MICAS[idKey];
-            if (m.id_marca === res.id_marca && m.id_tratamiento === res.id_tratamiento && m.esf_str === res.esfStr && m.cil_str === res.cilStr && m.id_material === res.id_material) {
-                idMicaEncontrada = parseInt(idKey, 10);
-                break;
-            }
-        }
-        // Fallback por si el material en BD fue dado de alta distinto (ej. CR vs HiIndex) pero coincide marca+tratamiento+graduación
-        if (!idMicaEncontrada) {
-            for (var idKey2 in CATALOGO_MICAS) {
-                var m2 = CATALOGO_MICAS[idKey2];
-                if (m2.id_marca === res.id_marca && m2.id_tratamiento === res.id_tratamiento && m2.esf_str === res.esfStr && m2.cil_str === res.cilStr) {
-                    idMicaEncontrada = parseInt(idKey2, 10);
+        // Buscar la mica decodificada en CATALOGO_MICAS (priorizando coincidencia exacta con material y adición)
+            var idMicaEncontrada = 0;
+            var adiBuscada = Math.round((res.adi || 0) * 100);
+            for (var idKey in CATALOGO_MICAS) {
+                var m = CATALOGO_MICAS[idKey];
+                var adiCat = Math.round((m.adi_val || 0) * 100);
+                if (m.id_marca === res.id_marca && m.id_tratamiento === res.id_tratamiento && m.esf_str === res.esfStr && m.cil_str === res.cilStr && adiCat === adiBuscada && m.id_material === res.id_material) {
+                    idMicaEncontrada = parseInt(idKey, 10);
                     break;
                 }
             }
-        }
+            // Fallback por si el material en BD fue dado de alta distinto (ej. CR vs HiIndex) pero coincide marca+tratamiento+graduación+adición
+            if (!idMicaEncontrada) {
+                for (var idKey2 in CATALOGO_MICAS) {
+                    var m2 = CATALOGO_MICAS[idKey2];
+                    var adiCat2 = Math.round((m2.adi_val || 0) * 100);
+                    if (m2.id_marca === res.id_marca && m2.id_tratamiento === res.id_tratamiento && m2.esf_str === res.esfStr && m2.cil_str === res.cilStr && adiCat2 === adiBuscada) {
+                        idMicaEncontrada = parseInt(idKey2, 10);
+                        break;
+                    }
+                }
+            }
 
         if (!idMicaEncontrada || !CATALOGO_MICAS[idMicaEncontrada]) {
             var descBuscada = res.marca_nombre + ' | ' + res.tratamiento_nombre + ' | ' + res.gradLabel;
@@ -912,21 +911,22 @@ $(document).ready(function() {
     $('#btnGuardarPartidas').on('click', function() {
         if (PARTIDAS_PENDIENTES.length === 0) return;
         var $btn = $(this);
-        $btn.prop('disabled', true).text('Guardando...');
+        var originalText = $btn.html();
+        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Guardando...');
         $.post('nota.php?id=' + ID_NOTA, {
             ajax_action: 'save_batch',
             items: JSON.stringify(PARTIDAS_PENDIENTES)
         }, function(res) {
-            $btn.prop('disabled', false).html('💾 Guardar Partidas');
+            $btn.prop('disabled', false).html(originalText);
             if (res && res.ok) {
                 PARTIDAS_PENDIENTES = [];
                 sincronizarRespuestaServidor(res);
-                mostrarAlerta('Partidas guardadas correctamente en la nota.', 'success');
+                mostrarAlerta('Partidas guardadas correctamente.', 'success');
             } else {
                 mostrarAlerta((res && res.msg) ? res.msg : 'Error al guardar partidas.', 'danger');
             }
         }, 'json').fail(function() {
-            $btn.prop('disabled', false).html('💾 Guardar Partidas');
+            $btn.prop('disabled', false).html(originalText);
             mostrarAlerta('Error de conexión al guardar.', 'danger');
         });
     });
@@ -935,6 +935,9 @@ $(document).ready(function() {
     $(document).on('click', '.btn-adm-save', function() {
         var idP = $(this).data('id');
         var $tr = $(this).closest('tr');
+        var $btn = $(this);
+        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>');
+
         $.post('nota.php?id=' + ID_NOTA, {
             ajax_action: 'admin_edit_saved',
             id_partida: idP,
@@ -943,6 +946,7 @@ $(document).ready(function() {
             descuento_porcentaje: $tr.find('.adm-desc').val(),
             fecha_partida: $tr.find('.adm-fecha').val()
         }, function(res) {
+            $btn.prop('disabled', false).html('✓');
             if (res && res.ok) {
                 sincronizarRespuestaServidor(res);
                 mostrarAlerta('Partida actualizada.', 'success');
@@ -955,6 +959,9 @@ $(document).ready(function() {
     $(document).on('click', '.btn-adm-del', function() {
         if (!confirm('¿Eliminar esta partida guardada? Se devolverá el stock si es mica.')) return;
         var idP = $(this).data('id');
+        var $btn = $(this);
+        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>');
+
         $.post('nota.php?id=' + ID_NOTA, {
             ajax_action: 'admin_del_saved',
             id_partida: idP
@@ -962,6 +969,8 @@ $(document).ready(function() {
             if (res && res.ok) {
                 sincronizarRespuestaServidor(res);
                 mostrarAlerta('Partida eliminada.', 'success');
+            } else {
+                $btn.prop('disabled', false).html('✕');
             }
         }, 'json');
     });
@@ -971,14 +980,20 @@ $(document).ready(function() {
         e.preventDefault();
         var monto = parseFloat($('#inputMontoAbono').val()) || 0;
         if (monto <= 0) return;
+        var $btn = $(this).find('button');
+        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>');
+
         $.post('nota.php?id=' + ID_NOTA, {
             ajax_action: 'add_abono',
             monto: monto
         }, function(res) {
+            $btn.prop('disabled', false).text('Pagar');
             if (res && res.ok) {
                 $('#inputMontoAbono').val('');
                 sincronizarRespuestaServidor(res);
                 mostrarAlerta('Abono registrado correctamente.', 'success');
+            } else {
+                mostrarAlerta('Error al registrar abono.', 'danger');
             }
         }, 'json');
     });
@@ -987,13 +1002,19 @@ $(document).ready(function() {
     $('#formEstatusAjax').on('submit', function(e) {
         e.preventDefault();
         var est = $('#selEstatusNota').val();
+        var $btn = $(this).find('button');
+        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>');
+
         $.post('nota.php?id=' + ID_NOTA, {
             ajax_action: 'update_estatus',
             estatus: est
         }, function(res) {
+            $btn.prop('disabled', false).text('💾');
             if (res && res.ok) {
                 $('#badgeEstatusNota').text('Estatus: ' + est.charAt(0).toUpperCase() + est.slice(1));
                 mostrarAlerta('Estatus de la nota actualizado.', 'success');
+            } else {
+                mostrarAlerta('Error al actualizar.', 'danger');
             }
         }, 'json');
     });

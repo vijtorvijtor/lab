@@ -11,6 +11,7 @@ $esVentas = in_array($paginaActual, ['index.php', 'nota.php'], true);
         <div class="collapse navbar-collapse" id="navbarNav">
             <ul class="navbar-nav me-auto gap-1">
                 <li class="nav-item"><a class="nav-link <?php echo $esVentas ? 'active' : ''; ?>" href="index.php">🧾 Ventas</a></li>
+                <li class="nav-item"><a class="nav-link <?php echo $paginaActual === 'dashboard.php' ? 'active' : ''; ?>" href="dashboard.php">🏠 Dashboard</a></li>
                 <li class="nav-item"><a class="nav-link <?php echo $paginaActual === 'alta_material.php' ? 'active' : ''; ?>" href="alta_material.php">📦 Alta de Material</a></li>
                 <li class="nav-item"><a class="nav-link <?php echo $paginaActual === 'conteo.php' ? 'active' : ''; ?>" href="conteo.php">🔍 Conteo Físico</a></li>
                 <li class="nav-item"><a class="nav-link <?php echo $paginaActual === 'catalogos.php' ? 'active' : ''; ?>" href="catalogos.php">⚙️ Catálogos</a></li>

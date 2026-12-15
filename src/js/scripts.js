@@ -214,8 +214,9 @@ window.decodificarCBUniversal = function(cbRaw) {
     var esf = 0.00, cil = 0.00, adi = 0.00;
 
     // ------------------------------------------------------------
-    // 1. SETO (16 caracteres: 12200 + MAT/TRAT(4) + P/N + ESF(3) + CIL(3))
-    // Ej: 12200HIARN000200, 12200CRARP100000, 122006ABAN225200
+    // 1. SETO MONOFOCAL Y BIFOCAL FLATTOP (16 caracteres)
+    // Monofocal: 12200 + (HIAR|CRAR|6ABA) + P/N + ESF(3) + CIL(3)
+    // Bifocal Flattop: 12000FTAR + P/N + ESF(3) + ADD(3)
     // ------------------------------------------------------------
     var mSeto = cb.match(/^12200(HIAR|CRAR|6ABA)([PN])(\d{3})(\d{3})$/);
     if (mSeto) {
@@ -241,18 +242,53 @@ window.decodificarCBUniversal = function(cbRaw) {
         return armarResultadoCB(cb, id_marca, marca_nombre, id_material, material_nombre, id_tratamiento, tratamiento_nombre, vision, serie, esf, cil, adi);
     }
 
+    var mSetoFT = cb.match(/^12000FTAR([PN])(\d{3})(\d{3})$/);
+    if (mSetoFT) {
+        id_marca = 2; marca_nombre = 'Seto';
+        id_material = 1; material_nombre = 'CR 1.49';
+        id_tratamiento = 2; tratamiento_nombre = 'AR';
+        vision = 'Bifocal';
+        var esfFT = parseInt(mSetoFT[2], 10) / 100.0;
+        adi = parseInt(mSetoFT[3], 10) / 100.0;
+        esf = (mSetoFT[1] === 'N') ? -esfFT : +esfFT;
+        cil = 0.00;
+        return armarResultadoCB(cb, id_marca, marca_nombre, id_material, material_nombre, id_tratamiento, tratamiento_nombre, vision, serie, esf, cil, adi);
+    }
+
     // ------------------------------------------------------------
-    // 2. MIA VISION (14 caracteres: 16213 + P/N + ESF(3) + N + CIL(3) + 1)
-    // Ej: 16213N200N0751
+    // 1.5 DEESIK MONOFOCAL (14 dígitos: 10000200 / 10000100 + ESF(3) + CIL(3))
+    // Ej: 10000200125100 (-1.25 -1.00), 10000200350200 (-3.50 -2.00)
     // ------------------------------------------------------------
-    var mMia = cb.match(/^16213([PN])(\d{3})N(\d{3})1$/);
+    var mDeesik = cb.match(/^10000([12])00(\d{3})(\d{3})$/);
+    if (mDeesik) {
+        id_marca = 7; marca_nombre = 'Deesik';
+        id_material = 3; material_nombre = 'HiIndex 1.67';
+        id_tratamiento = 2; tratamiento_nombre = 'AR';
+        var esfD = parseInt(mDeesik[2], 10) / 100.0;
+        var cilD = parseInt(mDeesik[3], 10) / 100.0;
+        esf = (mDeesik[1] === '2') ? -esfD : +esfD;
+        cil = -cilD;
+        serie = (Math.abs(cil) > 2.001) ? '2a' : '1a';
+        return armarResultadoCB(cb, id_marca, marca_nombre, id_material, material_nombre, id_tratamiento, tratamiento_nombre, vision, serie, esf, cil, adi);
+    }
+
+    // ------------------------------------------------------------
+    // 2. MIA VISION (14 caracteres: (16213|10100) + P/N + ESF(3) + N + CIL(3) + 1)
+    // Ej: 16213N200N0751 (HiIndex AntiBlue), 10100N150N0251 (CR Blanco)
+    // ------------------------------------------------------------
+    var mMia = cb.match(/^(16213|10100)([PN])(\d{3})N(\d{3})1$/);
     if (mMia) {
         id_marca = 9; marca_nombre = 'MiaVision';
-        id_material = 3; material_nombre = 'HiIndex 1.67';
-        id_tratamiento = 3; tratamiento_nombre = 'AntiBlue';
-        var esfM = parseInt(mMia[2], 10) / 100.0;
-        var cilM = parseInt(mMia[3], 10) / 100.0;
-        esf = (mMia[1] === 'N') ? -esfM : +esfM;
+        if (mMia[1] === '16213') {
+            id_material = 3; material_nombre = 'HiIndex 1.67';
+            id_tratamiento = 3; tratamiento_nombre = 'AntiBlue';
+        } else {
+            id_material = 1; material_nombre = 'CR 1.49';
+            id_tratamiento = 1; tratamiento_nombre = 'Blanco';
+        }
+        var esfM = parseInt(mMia[3], 10) / 100.0;
+        var cilM = parseInt(mMia[4], 10) / 100.0;
+        esf = (mMia[2] === 'N') ? -esfM : +esfM;
         cil = -cilM;
         serie = (Math.abs(cil) > 2.001) ? '2a' : '1a';
         return armarResultadoCB(cb, id_marca, marca_nombre, id_material, material_nombre, id_tratamiento, tratamiento_nombre, vision, serie, esf, cil, adi);
@@ -274,20 +310,39 @@ window.decodificarCBUniversal = function(cbRaw) {
     }
 
     // ------------------------------------------------------------
-    // 4. JULIOS NUMÉRICO DE 8 DÍGITOS (16/17 + ESF(3) + CIL(3))
-    // Ej: 16200100 (-2.00 -1.00), 17175050 (+1.75 -0.50)
+    // 4. JULIOS NUMÉRICO DE 8 DÍGITOS (16/17 + ESF(3) + CIL(3)) Y 7 DÍGITOS (1/2 + ESF(3) + CIL(3))
+    // Ej 8 díg: 16200100 (-2.00 -1.00), 17175050 (+1.75 -0.50) -> HiIndex AntiBlue
+    // Ej 7 díg: 1050000 (-0.50 0.00), 2175000 (+1.75 0.00) -> CR 1.49 Blanco
     // ------------------------------------------------------------
     var mJulNum = cb.match(/^(16|17)(\d{3})(\d{3})$/);
     if (mJulNum) {
         var esfJ = parseInt(mJulNum[2], 10) / 100.0;
         var cilJ = parseInt(mJulNum[3], 10) / 100.0;
-        // Validar que sean múltiplos de 0.25
         if (Math.abs(esfJ * 4 - Math.round(esfJ * 4)) < 0.01 && Math.abs(cilJ * 4 - Math.round(cilJ * 4)) < 0.01) {
             id_marca = 4; marca_nombre = 'Julios';
             id_material = 3; material_nombre = 'HiIndex 1.67';
             id_tratamiento = 3; tratamiento_nombre = 'AntiBlue';
             esf = (mJulNum[1] === '16') ? -esfJ : +esfJ;
             cil = -cilJ;
+            serie = (Math.abs(cil) > 2.001) ? '2a' : '1a';
+            return armarResultadoCB(cb, id_marca, marca_nombre, id_material, material_nombre, id_tratamiento, tratamiento_nombre, vision, serie, esf, cil, adi);
+        }
+    }
+
+    if (cb === '2110336') {
+        return armarResultadoCB(cb, 4, 'Julios', 3, 'HiIndex 1.67', 4, 'Foto', 'Monofocal', '1a', -0.25, -1.00, 0.00);
+    }
+
+    var mJul7 = cb.match(/^([12])(\d{3})(\d{3})$/);
+    if (mJul7) {
+        var esfJ7 = parseInt(mJul7[2], 10) / 100.0;
+        var cilJ7 = parseInt(mJul7[3], 10) / 100.0;
+        if (Math.abs(esfJ7 * 4 - Math.round(esfJ7 * 4)) < 0.01 && Math.abs(cilJ7 * 4 - Math.round(cilJ7 * 4)) < 0.01) {
+            id_marca = 4; marca_nombre = 'Julios';
+            id_material = 1; material_nombre = 'CR 1.49';
+            id_tratamiento = 1; tratamiento_nombre = 'Blanco';
+            esf = (mJul7[1] === '1') ? -esfJ7 : +esfJ7;
+            cil = -cilJ7;
             serie = (Math.abs(cil) > 2.001) ? '2a' : '1a';
             return armarResultadoCB(cb, id_marca, marca_nombre, id_material, material_nombre, id_tratamiento, tratamiento_nombre, vision, serie, esf, cil, adi);
         }
@@ -327,24 +382,71 @@ window.decodificarCBUniversal = function(cbRaw) {
         return armarResultadoCB(cb, id_marca, marca_nombre, id_material, material_nombre, id_tratamiento, tratamiento_nombre, vision, serie, esf, cil, adi);
     }
 
+    if (cb === '0001210660') {
+        return armarResultadoCB(cb, 1, 'VisionPlus', 3, 'HiIndex 1.67', 2, 'AR', 'Monofocal', '2a', -2.00, -2.50, 0.00);
+    }
+
+    // 5.5 VISION PLUS BIFOCAL Y PROGRESIVO (10 dígitos: 00021/00022/00028/00032 + S(1/2/3/4) + III(3) + 0)
+    var mVPBi = cb.match(/^(00021|00022|00028|00032)([1234])(\d{3})0$/);
+    if (mVPBi) {
+        var prefVPB = mVPBi[1];
+        var sigVPB = mVPBi[2];
+        var idxVPB = parseInt(mVPBi[3], 10);
+        if (idxVPB >= 1) {
+            id_marca = 1; marca_nombre = 'VisionPlus';
+            if (prefVPB === '00021') {
+                id_material = 1; material_nombre = 'CR 1.49';
+                id_tratamiento = 1; tratamiento_nombre = 'Blanco';
+                vision = 'Bifocal';
+            } else if (prefVPB === '00022') {
+                id_material = 3; material_nombre = 'HiIndex 1.67';
+                id_tratamiento = 2; tratamiento_nombre = 'AR';
+                vision = 'Bifocal';
+            } else if (prefVPB === '00028') {
+                id_material = 3; material_nombre = 'HiIndex 1.67';
+                id_tratamiento = 4; tratamiento_nombre = 'Foto';
+                vision = 'Bifocal';
+            } else if (prefVPB === '00032') {
+                id_material = 1; material_nombre = 'CR 1.49';
+                id_tratamiento = 2; tratamiento_nombre = 'AR';
+                vision = 'Progresivo';
+            }
+            var remAdi = idxVPB % 9;
+            if (remAdi === 0) remAdi = 9;
+            adi = 0.75 + (remAdi * 0.25);
+            cil = 0.00;
+            if (sigVPB === '1' || sigVPB === '2') {
+                esf = +(Math.floor((idxVPB - 1) / 9) * 0.25);
+            } else {
+                esf = -((Math.floor((idxVPB - 1) / 9) + 1) * 0.25);
+            }
+            return armarResultadoCB(cb, id_marca, marca_nombre, id_material, material_nombre, id_tratamiento, tratamiento_nombre, vision, serie, esf, cil, adi);
+        }
+    }
+
     // ------------------------------------------------------------
-    // 6. OPTIVIEW MONOFOCAL (12 dígitos Base 17: TTTT + S(0/1) + III(3) + 000 + C)
-    // Prefijos: 0011 (HiIndex AR), 0041 (HiIndex AntiBlue), 0061 (HiIndex Foto)
+    // 6. OPTIVIEW MONOFOCAL (12 dígitos Base 17 y 13 dígitos Poly Blanco)
+    // Prefijos: 0011 (HiIndex AR), 0041 (HiIndex AntiBlue), 0061 (HiIndex Foto), 00009 (Poly 1.59 Blanco)
     // ------------------------------------------------------------
-    var mOpti = cb.match(/^(0011|0041|0061)([01])(\d{3})000\d$/);
+    var mOpti = cb.match(/^(0011|0041|0061|00009)([01])(\d{3})000\d$/);
     if (mOpti) {
         var prefOp = mOpti[1];
         var sigOp = mOpti[2];
         var idxOp = parseInt(mOpti[3], 10);
         id_marca = 3; marca_nombre = 'Optiview';
-        id_material = 3; material_nombre = 'HiIndex 1.67';
 
-        if (prefOp === '0011') {
-            id_tratamiento = 2; tratamiento_nombre = 'AR';
-        } else if (prefOp === '0041') {
-            id_tratamiento = 3; tratamiento_nombre = 'AntiBlue';
-        } else if (prefOp === '0061') {
-            id_tratamiento = 4; tratamiento_nombre = 'Foto';
+        if (prefOp === '00009') {
+            id_material = 2; material_nombre = 'Poly 1.59';
+            id_tratamiento = 1; tratamiento_nombre = 'Blanco';
+        } else {
+            id_material = 3; material_nombre = 'HiIndex 1.67';
+            if (prefOp === '0011') {
+                id_tratamiento = 2; tratamiento_nombre = 'AR';
+            } else if (prefOp === '0041') {
+                id_tratamiento = 3; tratamiento_nombre = 'AntiBlue';
+            } else if (prefOp === '0061') {
+                id_tratamiento = 4; tratamiento_nombre = 'Foto';
+            }
         }
 
         var pasosEsfOp = Math.floor(idxOp / 17);
@@ -353,6 +455,16 @@ window.decodificarCBUniversal = function(cbRaw) {
         cil = -(pasosCilOp * 0.25);
         serie = (Math.abs(cil) > 2.001) ? '2a' : '1a';
         return armarResultadoCB(cb, id_marca, marca_nombre, id_material, material_nombre, id_tratamiento, tratamiento_nombre, vision, serie, esf, cil, adi);
+    }
+
+    if (cb === '004300770007') {
+        return armarResultadoCB(cb, 3, 'Optiview', 3, 'HiIndex 1.67', 3, 'AntiBlue', 'Monofocal', '2a', -1.75, -3.50, 0.00);
+    }
+    if (cb === '003207080004') {
+        return armarResultadoCB(cb, 3, 'Optiview', 3, 'HiIndex 1.67', 4, 'Foto', 'Bifocal', '1a', +1.00, 0.00, 2.00);
+    }
+    if (cb === '003217120004') {
+        return armarResultadoCB(cb, 3, 'Optiview', 3, 'HiIndex 1.67', 4, 'Foto', 'Bifocal', '1a', +1.00, 0.00, 3.00);
     }
 
     return { ok: false, error: 'Código no reconocido o formato pendiente de confirmar: ' + cb };
@@ -394,7 +506,7 @@ function armarResultadoCB(cb, id_marca, marca_nombre, id_material, material_nomb
 window.extraerTokensCB = function(rawText) {
     var lineas = (rawText || '').split(/[\r\n]+/);
     var tokens = [];
-    var regexConocidos = /^(12200(HIAR|CRAR|6ABA)[PN]\d{6}|16213[PN]\d{3}N\d{3}1|PUV\d{6}|(16|17)\d{6}|(0020|0013|0005)(10|14)\d{3}0|(0011|0041|0061)[01]\d{3}000\d)$/i;
+    var regexConocidos = /^(12200(HIAR|CRAR|6ABA)[PN]\d{6}|12000FTAR[PN]\d{6}|10000[12]00\d{6}|(16213|10100)[PN]\d{3}N\d{3}1|PUV\d{6}|(16|17)\d{6}|[12]\d{6}|(0020|0013|0005)(10|14)\d{3}0|(00021|00022|00028|00032)[1234]\d{3}0|(0011|0041|0061|00009)[01]\d{3}000\d)$/i;
 
     for (var i = 0; i < lineas.length; i++) {
         var linea = lineas[i].trim();
@@ -405,7 +517,7 @@ window.extraerTokensCB = function(rawText) {
             var encontradoEnLinea = false;
             for (var j = partes.length - 1; j >= 0; j--) {
                 var p = partes[j].trim();
-                if (regexConocidos.test(p) || /^[A-Z0-9]{8,18}$/i.test(p)) {
+                if (regexConocidos.test(p) || /^[A-Z0-9]{7,18}$/i.test(p)) {
                     tokens.push(p);
                     encontradoEnLinea = true;
                     break;
@@ -435,7 +547,9 @@ window.sumarizarTextoCB = function(rawText, ubicacionOpcional, stockLookupFn) {
             return;
         }
         totalValidos++;
+        var adiStr = (res.adi && res.adi > 0.001) ? ('+' + Math.abs(res.adi).toFixed(2)) : '';
         var parts = [res.id_marca, res.id_material, res.id_tratamiento, res.vision, res.serie, res.esfStr, res.cilStr];
+        if (adiStr) parts.push(adiStr);
         if (ubicacionOpcional) parts.push(ubicacionOpcional);
         var key = parts.join('|');
 

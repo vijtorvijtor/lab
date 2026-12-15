@@ -104,31 +104,29 @@ if (isset($_GET['del'])) {
 
 <div class="row g-4 mb-4">
     <div class="col-12">
-        <div class="card p-3 shadow-sm border-warning">
-            <h5 class="fw-bold text-dark mb-3">💲 Catálogo de Precios Base de Servicios (Bisel, Taladro, etc.)</h5>
-            <form method="POST" class="row g-2 mb-3 align-items-end">
-                <div class="col-sm-5 col-md-4">
-                    <label class="small text-muted">Servicio:</label>
+        <div class="card p-4 shadow-sm border-warning">
+            <h5 class="fw-bold text-dark mb-3"><i class="bi bi-tag"></i> 💲 Catálogo de Precios Base de Servicios</h5>
+            <form method="POST" class="row g-3 mb-4 align-items-end">
+                <div class="col-sm-6 col-md-5">
+                    <label class="small fw-bold">Servicio:</label>
                     <input type="text" name="nombre_servicio" class="form-control form-control-sm" placeholder="Ej. Bisel, Tintado..." required>
                 </div>
-                <div class="col-sm-4 col-md-3">
-                    <label class="small text-muted">Precio Base ($):</label>
-                    <input type="number" step="0.01" min="0" name="precio_base" class="form-control form-control-sm text-end" placeholder="0.00" value="0.00" required>
+                <div class="col-sm-6 col-md-4">
+                    <label class="small fw-bold">Precio Base ($):</label>
+                    <input type="number" step="0.01" min="0" name="precio_base" class="form-control form-control-sm text-end" value="0.00" required>
                 </div>
-                <div class="col-sm-3 col-md-2">
-                    <button type="submit" name="add_servicio_cat" class="btn btn-sm btn-warning fw-bold w-100">+ Agregar</button>
+                <div class="col-sm-12 col-md-3">
+                    <button type="submit" name="add_servicio_cat" class="btn btn-sm btn-warning w-100 fw-bold">Agregar Servicio</button>
                 </div>
             </form>
-            <div class="mb-2">
-                <input type="text" class="form-control form-control-sm" data-filter-table="#tablaServiciosCat" placeholder="🔍 Filtrar servicio...">
-            </div>
+            
             <div class="table-responsive">
-                <table class="table table-sm table-bordered align-middle mb-0" id="tablaServiciosCat">
+                <table class="table table-sm table-hover table-bordered align-middle mb-0" id="tablaServiciosCat">
                     <thead class="table-light">
                         <tr>
-                            <th onclick="sortTable(0, 'tablaServiciosCat')">Servicio ↕</th>
-                            <th style="width: 240px;" onclick="sortTable(1, 'tablaServiciosCat')">Precio Base ($) ↕</th>
-                            <th class="text-center" style="width: 80px;">Eliminar</th>
+                            <th>Servicio</th>
+                            <th style="width: 200px;">Precio Base ($)</th>
+                            <th class="text-center" style="width: 80px;">Acción</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -139,14 +137,14 @@ if (isset($_GET['del'])) {
                                 <tr>
                                     <td class="fw-semibold"><?php echo htmlspecialchars($s['nombre']); ?></td>
                                     <td>
-                                        <form method="POST" class="d-flex gap-1 m-0">
+                                        <form method="POST" class="d-flex gap-2 m-0">
                                             <input type="hidden" name="id_servicio" value="<?php echo (int)$s['id_servicio']; ?>">
                                             <input type="number" step="0.01" min="0" name="precio_base" class="form-control form-control-sm text-end" value="<?php echo number_format((float)$s['precio_base'], 2, '.', ''); ?>" required>
-                                            <button type="submit" name="upd_servicio_cat" class="btn btn-sm btn-success">💾</button>
+                                            <button type="submit" name="upd_servicio_cat" class="btn btn-sm btn-success px-2">💾</button>
                                         </form>
                                     </td>
                                     <td class="text-center">
-                                        <a href="?del_serv=<?php echo (int)$s['id_servicio']; ?>" class="btn btn-sm btn-outline-danger" onclick="return confirm('¿Eliminar este servicio del catálogo?');">x</a>
+                                        <a href="?del_serv=<?php echo (int)$s['id_servicio']; ?>" class="btn btn-sm btn-outline-danger" onclick="return confirm('¿Eliminar servicio?');">x</a>
                                     </td>
                                 </tr>
                         <?php }
@@ -163,51 +161,52 @@ if (isset($_GET['del'])) {
     $catalogos = [['Marcas', 'marcas', 'id_marca'], ['Materiales', 'materiales', 'id_material'], ['Tratamientos', 'tratamientos', 'id_tratamiento'], ['Visiones', 'visiones', 'id_vision'], ['Series', 'series', 'id_serie'], ['Ubicaciones', 'ubicaciones', 'id_ubicacion']];
     foreach ($catalogos as $cat) { 
         [$titulo, $tabla, $idCol] = $cat; ?>
-        <div class="col-md-4">
+        <div class="col-md-6 col-lg-4">
             <div class="card p-3 shadow-sm h-100">
-                <div class="d-flex justify-content-between align-items-center mb-2">
+                <div class="d-flex justify-content-between align-items-center mb-3">
                     <h5 class="fw-bold mb-0"><?php echo $titulo; ?></h5>
-                    <input type="text" class="form-control form-control-sm w-50" data-filter-table="#tbl_<?php echo $tabla; ?>" placeholder="🔍 Filtrar...">
                 </div>
-                <form method="POST" class="mb-2 d-flex gap-1">
-                    <input type="text" name="nombre" class="form-control form-control-sm" placeholder="Nuevo nombre" required>
+                <form method="POST" class="mb-3 d-flex gap-1">
+                    <input type="text" name="nombre" class="form-control form-control-sm" placeholder="Nombre" required>
                     <?php if ($tabla === 'tratamientos'): ?>
-                        <input type="number" step="0.01" min="0" name="precio_base" class="form-control form-control-sm text-end" style="max-width:95px;" placeholder="$ Precio" value="0.00" required>
+                        <input type="number" step="0.01" min="0" name="precio_base" class="form-control form-control-sm text-end" style="max-width:80px;" placeholder="$" value="0.00" required>
                     <?php endif; ?>
                     <button type="submit" name="add_<?php echo $tabla; ?>" class="btn btn-sm btn-primary fw-bold">+</button>
                 </form>
-                <table class="table table-sm table-hover align-middle mb-0" id="tbl_<?php echo $tabla; ?>">
-                    <thead class="table-light">
-                        <tr>
-                            <th onclick="sortTable(0, 'tbl_<?php echo $tabla; ?>')">Nombre ↕</th>
-                            <?php if ($tabla === 'tratamientos'): ?>
-                                <th onclick="sortTable(1, 'tbl_<?php echo $tabla; ?>')">Precio ($) ↕</th>
-                            <?php endif; ?>
-                            <th class="text-end">Acción</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                    <?php $res = $conn->query("SELECT * FROM $tabla");
-                    while($r = $res->fetch_assoc()) {
-                        if ($tabla === 'tratamientos') {
-                            $pTrat = number_format((float)($r['precio_base'] ?? 0), 2, '.', '');
-                            echo "<tr>
-                                <td>" . htmlspecialchars($r['nombre']) . "</td>
-                                <td style='width:145px;'>
-                                    <form method='POST' class='d-flex gap-1 m-0'>
-                                        <input type='hidden' name='id_tratamiento' value='{$r[$idCol]}'>
-                                        <input type='number' step='0.01' min='0' name='precio_base' class='form-control form-control-sm text-end px-1' value='{$pTrat}' required>
-                                        <button type='submit' name='upd_precio_tratamiento' class='btn btn-sm btn-success py-0 px-2' title='Guardar precio'>💾</button>
-                                    </form>
-                                </td>
-                                <td class='text-end' style='width:35px;'><a href='?del=1&tabla=$tabla&id={$r[$idCol]}' class='btn btn-sm btn-outline-danger'>x</a></td>
-                            </tr>";
-                        } else {
-                            echo "<tr><td>" . htmlspecialchars($r['nombre']) . "</td><td class='text-end'><a href='?del=1&tabla=$tabla&id={$r[$idCol]}' class='btn btn-sm btn-outline-danger' onclick=\"return confirm('¿Eliminar registro?');\">x</a></td></tr>";
-                        }
-                    } ?>
-                    </tbody>
-                </table>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle mb-0" id="tbl_<?php echo $tabla; ?>">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Nombre</th>
+                                <?php if ($tabla === 'tratamientos'): ?>
+                                    <th style="width: 130px;">Precio ($)</th>
+                                <?php endif; ?>
+                                <th class="text-end" style="width: 50px;">Acción</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        <?php $res = $conn->query("SELECT * FROM $tabla");
+                        while($r = $res->fetch_assoc()) {
+                            if ($tabla === 'tratamientos') {
+                                $pTrat = number_format((float)($r['precio_base'] ?? 0), 2, '.', '');
+                                echo "<tr>
+                                    <td>" . htmlspecialchars($r['nombre']) . "</td>
+                                    <td>
+                                        <form method='POST' class='d-flex gap-1 m-0'>
+                                            <input type='hidden' name='id_tratamiento' value='{$r[$idCol]}'>
+                                            <input type='number' step='0.01' min='0' name='precio_base' class='form-control form-control-sm text-end px-1' value='{$pTrat}' required>
+                                            <button type='submit' name='upd_precio_tratamiento' class='btn btn-sm btn-success py-0 px-2' title='Guardar'>💾</button>
+                                        </form>
+                                    </td>
+                                    <td class='text-end'><a href='?del=1&tabla=$tabla&id={$r[$idCol]}' class='btn btn-sm btn-outline-danger' onclick=\"return confirm('¿Eliminar?');\">x</a></td>
+                                </tr>";
+                            } else {
+                                echo "<tr><td>" . htmlspecialchars($r['nombre']) . "</td><td class='text-end'><a href='?del=1&tabla=$tabla&id={$r[$idCol]}' class='btn btn-sm btn-outline-danger' onclick=\"return confirm('¿Eliminar?');\">x</a></td></tr>";
+                            }
+                        } ?>
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
     <?php } ?>

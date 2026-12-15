@@ -48,35 +48,30 @@ include 'header.php';
 ?>
 
 <!-- Conteo Físico por Lotes con Lector de Códigos de Barras -->
-<div class="row mb-4">
+<div class="row g-3 mb-4">
     <div class="col-12">
-        <div class="card p-4 shadow-sm border-primary">
-            <?php
-            $histCount = (isset($_SESSION['historial_conteo']) && is_array($_SESSION['historial_conteo'])) ? count($_SESSION['historial_conteo']) : 0;
-            $ultimaDesc = $histCount > 0 ? $_SESSION['historial_conteo'][$histCount - 1]['descripcion'] . ' (' . $_SESSION['historial_conteo'][$histCount - 1]['hora'] . ')' : '';
-            ?>
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                <h4 class="mb-0 text-primary">📊 Conteo Físico por Lotes (Códigos de Barras)</h4>
-                <div class="d-flex gap-2 align-items-center">
-                    <button type="button" id="btnDeshacerConteo" class="btn btn-sm btn-danger fw-bold" <?php echo $histCount === 0 ? 'disabled' : ''; ?> title="<?php echo htmlspecialchars($ultimaDesc); ?>">
-                        ↩️ Deshacer última operación <?php echo $histCount > 0 ? "($ultimaDesc)" : ''; ?>
+        <div class="card shadow-sm border-primary">
+            <div class="card-header bg-primary text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <h4 class="mb-0 fs-5"><i class="bi bi-bar-chart-steps"></i> 📊 Conteo Físico por Lotes</h4>
+                <div class="d-flex gap-2">
+                    <button type="button" id="btnDeshacerConteo" class="btn btn-sm btn-outline-light fw-bold" <?php echo $histCount === 0 ? 'disabled' : ''; ?> title="<?php echo htmlspecialchars($ultimaDesc); ?>">
+                        ↩️ Deshacer Último
                     </button>
-                    <button class="btn btn-sm btn-outline-primary fw-bold" type="button" data-bs-toggle="collapse" data-bs-target="#collapseConteoCB" aria-expanded="true">
-                        Mostrar / Ocultar Escáner de Conteo
+                    <button class="btn btn-sm btn-outline-light fw-bold" type="button" data-bs-toggle="collapse" data-bs-target="#collapseConteoCB" aria-expanded="true">
+                        Alternar Panel
                     </button>
                 </div>
             </div>
             <div class="collapse show" id="collapseConteoCB">
-                <div class="alert alert-light border small mb-3 py-2">
-                    <div class="row align-items-center g-2">
-                        <div class="col-md-7">
-                            <strong>🛡️ Flujo a prueba de balas (Conteo en varios días, desordenado o mixto con/sin CB):</strong><br>
-                            1️⃣ Si vas a empezar a contar una marca/tratamiento desde cero, usa el botón <strong>"Poner en 0 para empezar"</strong>.<br>
-                            2️⃣ Deja el modo en <strong>"🔄 Acumulativo (Sumar)"</strong>: así puedes escanear lotes hoy, mañana o cuando aparezca una mica fuera de lugar, y sumar a mano abajo las que no tengan código de barras.
-                        </div>
-                        <div class="col-md-5">
-                            <div class="card p-2 bg-white border-warning">
-                                <label class="small fw-bold text-dark mb-1">🧹 Paso Opcional: Poner en 0 antes de contar</label>
+                <div class="card-body">
+                    <div class="alert alert-light border small mb-3">
+                        <div class="row align-items-center g-3">
+                            <div class="col-lg-8">
+                                <strong>🛡️ Flujo de Conteo:</strong> 
+                                Usa <strong>"Poner en 0"</strong> para limpiar marcas específicas. 
+                                En modo <strong>"🔄 Acumulativo"</strong>, puedes escanear en varias sesiones y sumar micas manualmente abajo.
+                            </div>
+                            <div class="col-lg-4">
                                 <div class="input-group input-group-sm">
                                     <select id="selResetMarca" class="form-select">
                                         <?php
@@ -85,7 +80,7 @@ include 'header.php';
                                         ?>
                                     </select>
                                     <select id="selResetTrat" class="form-select">
-                                        <option value="0">Todos los Trat.</option>
+                                        <option value="0">Todos Trat.</option>
                                         <?php
                                         $resTr = $conn->query("SELECT * FROM tratamientos ORDER BY id_tratamiento ASC");
                                         while ($t = $resTr->fetch_assoc()) echo "<option value='{$t['id_tratamiento']}'>{$t['nombre']}</option>";
@@ -96,7 +91,6 @@ include 'header.php';
                             </div>
                         </div>
                     </div>
-                </div>
                 <div id="alertFeedbackConteoCB" class="alert d-none py-2 mb-3"></div>
                 <div class="row g-3">
                     <div class="col-md-4">
@@ -125,9 +119,15 @@ include 'header.php';
                         </div>
                     </div>
                     <div class="col-md-8">
-                        <div class="d-flex justify-content-between align-items-center mb-1">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
                             <label class="small fw-bold mb-0">Comparativa de Auditoría (Conteo Escaneado vs. Stock Sistema):</label>
-                            <span id="resumenConteoCB" class="small fw-bold text-secondary">0 micas escaneadas | 0 lotes</span>
+                            <div class="d-flex align-items-center gap-3">
+                                <div class="form-check form-switch mb-0">
+                                    <input class="form-check-input" type="checkbox" id="chkIncluirFaltantesCero" checked>
+                                    <label class="form-check-label small fw-bold text-danger" for="chkIncluirFaltantesCero" title="Muestra también las micas que tienen existencia en el sistema pero NO aparecieron físicamente en el escaneo (Conteo = 0)">🔍 Mostrar faltantes no escaneados (en 0)</label>
+                                </div>
+                                <span id="resumenConteoCB" class="small fw-bold text-secondary">0 micas escaneadas | 0 lotes</span>
+                            </div>
                         </div>
                         <div id="erroresConteoCB" class="alert alert-warning py-1 px-2 small d-none mb-2"></div>
                         <div class="table-responsive" style="max-height: 220px; overflow-y: auto;">
@@ -166,10 +166,27 @@ include 'header.php';
     </div>
 </div>
 
+<?php
+$snapActivo = isset($_SESSION['snapshot_conteo']) && is_array($_SESSION['snapshot_conteo']) && !empty($_SESSION['snapshot_conteo']);
+$snapFecha = $_SESSION['snapshot_fecha'] ?? '';
+?>
 <div class="row mb-4">
     <div class="col-12">
         <div class="card p-4 shadow-sm">
-            <h4 class="mb-3 text-primary">🔍 Conteo Físico y Auditoría de Inventario de Micas</h4>
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <h4 class="mb-0 text-primary">🔍 Conteo Físico y Auditoría de Inventario de Micas</h4>
+                <div class="d-flex flex-wrap gap-2 align-items-center">
+                    <button type="button" id="btnTomarSnapshot" class="btn btn-sm btn-outline-dark fw-bold" title="Guarda el stock actual como punto de partida para comparar faltantes/sobrantes al terminar tu conteo">
+                        📸 <?php echo $snapActivo ? "Actualizar Foto Inicial ($snapFecha)" : "1. Guardar Foto Inicial antes de contar"; ?>
+                    </button>
+                    <button type="button" id="btnFiltroDiscrepancias" class="btn btn-sm btn-outline-danger fw-bold" <?php echo !$snapActivo ? 'disabled' : ''; ?>>
+                        🚨 Ver Solo Discrepancias (Faltantes / Sobrantes)
+                    </button>
+                    <?php if ($snapActivo): ?>
+                    <button type="button" id="btnLimpiarSnapshot" class="btn btn-sm btn-outline-secondary" title="Cerrar sesión de comparación">✕ Cerrar Auditoría</button>
+                    <?php endif; ?>
+                </div>
+            </div>
             <p class="text-muted small mb-3">
                 Usa el buscador general para escribir fragmentos sin importar el orden (ej. <strong>"blue seto -3"</strong> o <strong>"vitrina 1 bifocal"</strong>). Los filtros aplicarán la lógica <code>&&</code> (todos los términos deben coincidir). Puedes editar el conteo físico directamente en la celda y presionar <strong>Enter</strong> para guardar al instante.
             </p>
@@ -200,12 +217,14 @@ include 'header.php';
                             <th onclick="sortTable(4, 'tablaConteo')">Material ↕</th>
                             <th onclick="sortTable(5, 'tablaConteo')">Tratamiento ↕</th>
                             <th onclick="sortTable(6, 'tablaConteo')">Visión ↕</th>
-                            <th class="text-center" onclick="sortTable(7, 'tablaConteo')">Stock Sistema ↕</th>
-                            <th class="text-center" onclick="sortTable(8, 'tablaConteo')">Conteo Físico (Editar) ↕</th>
+                            <th class="text-center" onclick="sortTable(7, 'tablaConteo')">Stock Actual ↕</th>
+                            <th class="text-center" onclick="sortTable(8, 'tablaConteo')">Discrepancia (vs Inicial) ↕</th>
+                            <th class="text-center" onclick="sortTable(9, 'tablaConteo')">Conteo Físico (Editar) ↕</th>
                         </tr>
                     </thead>
                     <tbody id="tbodyConteo">
                         <?php
+                        $snapData = isset($_SESSION['snapshot_conteo']) && is_array($_SESSION['snapshot_conteo']) ? $_SESSION['snapshot_conteo'] : [];
                         $query = "SELECT m.*, mar.nombre as marca_nombre, mat.nombre as material_nombre, t.nombre as tratamiento_nombre, 
                                   g.esf, g.cil, g.eje, g.adi as grad_adi
                                   FROM micas m
@@ -216,16 +235,38 @@ include 'header.php';
                                   ORDER BY m.ubicacion ASC, mar.nombre ASC";
                         $res = $conn->query($query);
                         while ($r = $res->fetch_assoc()) {
+                            $idMicaRow = (int)$r['id_mica'];
+                            $stActualRow = (int)$r['stock_actual'];
                             $esfStr = formatoEsf($r['esf']);
                             $cilStr = formatoCil($r['cil']);
                             $adiVal = resolverAdiVal($r['adi'], $r['grad_adi']);
                             $gradText = formatoGrad($r['esf'], $r['cil'], $r['eje'], $adiVal);
 
-                            $stockClass = ($r['stock_actual'] <= 1) ? 'table-danger fw-bold' : '';
-                            $badgeCritico = ($r['stock_actual'] <= 1) ? '<span class="badge bg-danger ms-1">Crítico</span>' : '';
+                            $stockClass = ($stActualRow <= 1) ? 'table-danger fw-bold' : '';
+                            $badgeCritico = ($stActualRow <= 1) ? '<span class="badge bg-danger ms-1">Crítico</span>' : '';
 
-                            $keyMica = "{$r['id_marca']}|{$r['id_material']}|{$r['id_tratamiento']}|{$r['vision']}|{$r['serie']}|{$esfStr}|{$cilStr}|{$r['ubicacion']}";
-                            echo "<tr class='{$stockClass}' data-key='{$keyMica}' data-stock='{$r['stock_actual']}' data-search='" . strtolower("{$r['ubicacion']} {$r['marca_nombre']} {$r['serie']} {$gradText} {$r['material_nombre']} {$r['tratamiento_nombre']} {$r['vision']}") . "'>";
+                            $tieneSnap = array_key_exists($idMicaRow, $snapData);
+                            $stInicial = $tieneSnap ? (int)$snapData[$idMicaRow] : $stActualRow;
+                            $difSnap = $stActualRow - $stInicial;
+                            $tieneDiscrepancia = ($tieneSnap && $difSnap !== 0) ? '1' : '0';
+
+                            if (!$tieneSnap) {
+                                $htmlDifSnap = '<span class="text-muted small">—</span>';
+                                $sortDif = 0;
+                            } elseif ($difSnap === 0) {
+                                $htmlDifSnap = "<span class='badge bg-secondary'>0 (Antes: {$stInicial})</span>";
+                                $sortDif = 0;
+                            } elseif ($difSnap < 0) {
+                                $htmlDifSnap = "<span class='badge bg-danger'>{$difSnap} Faltante (Antes: {$stInicial})</span>";
+                                $sortDif = $difSnap;
+                            } else {
+                                $htmlDifSnap = "<span class='badge bg-success'>+{$difSnap} Sobrante (Antes: {$stInicial})</span>";
+                                $sortDif = $difSnap;
+                            }
+
+                            $adiKeyPart = ($adiVal > 0.001) ? ('|+' . number_format(abs($adiVal), 2, '.', '')) : '';
+                            $keyMica = "{$r['id_marca']}|{$r['id_material']}|{$r['id_tratamiento']}|{$r['vision']}|{$r['serie']}|{$esfStr}|{$cilStr}{$adiKeyPart}|{$r['ubicacion']}";
+                            echo "<tr class='{$stockClass}' data-key='{$keyMica}' data-id-marca='{$r['id_marca']}' data-marca='" . htmlspecialchars($r['marca_nombre'], ENT_QUOTES) . "' data-id-material='{$r['id_material']}' data-material='" . htmlspecialchars($r['material_nombre'], ENT_QUOTES) . "' data-id-trat='{$r['id_tratamiento']}' data-trat='" . htmlspecialchars($r['tratamiento_nombre'], ENT_QUOTES) . "' data-vision='" . htmlspecialchars($r['vision'], ENT_QUOTES) . "' data-serie='" . htmlspecialchars($r['serie'], ENT_QUOTES) . "' data-esf='{$r['esf']}' data-cil='{$r['cil']}' data-adi='{$adiVal}' data-grad='" . htmlspecialchars($gradText, ENT_QUOTES) . "' data-ubicacion='" . htmlspecialchars($r['ubicacion'], ENT_QUOTES) . "' data-stock='{$stActualRow}' data-inicial='{$stInicial}' data-has-snap='" . ($tieneSnap ? '1' : '0') . "' data-discrepancia='{$tieneDiscrepancia}' data-search='" . strtolower("{$r['ubicacion']} {$r['marca_nombre']} {$r['serie']} {$gradText} {$r['material_nombre']} {$r['tratamiento_nombre']} {$r['vision']} " . ($difSnap < 0 ? 'faltante' : ($difSnap > 0 ? 'sobrante' : ''))) . "'>";
                             echo "<td><span class='badge bg-info text-dark'>{$r['ubicacion']}</span></td>";
                             echo "<td><strong>{$r['marca_nombre']}</strong></td>";
                             echo "<td>{$r['serie']}</td>";
@@ -233,7 +274,8 @@ include 'header.php';
                             echo "<td>{$r['material_nombre']}</td>";
                             echo "<td>{$r['tratamiento_nombre']}</td>";
                             echo "<td>{$r['vision']}</td>";
-                            echo "<td class='text-center fs-6'>{$r['stock_actual']} {$badgeCritico}</td>";
+                            echo "<td class='text-center fs-6 cell-stock-actual'>{$stActualRow} {$badgeCritico}</td>";
+                            echo "<td class='text-center cell-dif-snap' data-sort='{$sortDif}'>{$htmlDifSnap}</td>";
                             echo "<td class='text-center' style='width: 190px;'>
                                     <div class='input-group input-group-sm'>
                                         <button type='button' class='btn btn-outline-secondary btn-step-conteo' data-id='{$r['id_mica']}' data-delta='-1' title='Restar 1'>-1</button>
@@ -278,12 +320,69 @@ $(document).ready(function() {
         var totalEscaneadas = sum.totalValidos;
 
         if (errores.length > 0) {
-            $('#erroresConteoCB').removeClass('d-none').html('⚠️ <strong>Códigos omitidos (' + errores.length + '):</strong><br>' + errores.slice(0, 5).join('<br>'));
+            var htmlErr = '<div class="d-flex justify-content-between align-items-center mb-1">' +
+                '<span>⚠️ <strong>Lista completa de códigos omitidos (' + errores.length + '):</strong></span>' +
+                '<button type="button" class="btn btn-xs btn-outline-dark py-0 px-2 small" onclick="navigator.clipboard.writeText(window._ultimosErroresConteoCB.join(\'\\n\')); alert(\'Lista de fallas copiada al portapapeles\');">📋 Copiar fallas</button>' +
+                '</div>' +
+                '<div style="max-height: 170px; overflow-y: auto; background: #fff8e5; padding: 6px; border: 1px solid #f0ad4e; font-family: monospace; font-size: 0.8rem;">' +
+                errores.map(function(e, idx) { return (idx + 1) + '. ' + e; }).join('<br>') +
+                '</div>';
+            window._ultimosErroresConteoCB = errores;
+            $('#erroresConteoCB').removeClass('d-none').html(htmlErr);
         } else {
+            window._ultimosErroresConteoCB = [];
             $('#erroresConteoCB').addClass('d-none').html('');
         }
 
-        $('#resumenConteoCB').text(totalEscaneadas + ' micas escaneadas | ' + lotesConteoCB.length + ' lotes auditados');
+        // Si está activado "Mostrar faltantes no escaneados (en 0)", buscar micas del mismo grupo (Marca + Material + Tratamiento + Ubicación) que tienen Stock > 0 pero no se escanearon
+        var incluirFaltantesCero = $('#chkIncluirFaltantesCero').is(':checked');
+        var faltantesAgregados = 0;
+        if (incluirFaltantesCero && lotesConteoCB.length > 0) {
+            var gruposEscaneados = {};
+            var keysEscaneadas = {};
+            lotesConteoCB.forEach(function(it) {
+                var gKey = [it.id_marca, it.id_material, it.id_tratamiento, ubicacion].join('|');
+                gruposEscaneados[gKey] = true;
+                keysEscaneadas[it.key] = true;
+            });
+
+            $('#tbodyConteo tr').each(function() {
+                var $tr = $(this);
+                var stSis = parseInt($tr.attr('data-stock'), 10) || 0;
+                if (stSis <= 0) return;
+                var k = $tr.attr('data-key');
+                if (keysEscaneadas[k]) return;
+                var gKeyRow = [$tr.attr('data-id-marca'), $tr.attr('data-id-material'), $tr.attr('data-id-trat'), $tr.attr('data-ubicacion')].join('|');
+                if (gruposEscaneados[gKeyRow]) {
+                    var esfVal = parseFloat($tr.attr('data-esf')) || 0;
+                    var cilVal = parseFloat($tr.attr('data-cil')) || 0;
+                    lotesConteoCB.push({
+                        key: k,
+                        id_marca: parseInt($tr.attr('data-id-marca'), 10),
+                        marca_nombre: $tr.attr('data-marca'),
+                        id_material: parseInt($tr.attr('data-id-material'), 10),
+                        material_nombre: $tr.attr('data-material'),
+                        id_tratamiento: parseInt($tr.attr('data-id-trat'), 10),
+                        tratamiento_nombre: $tr.attr('data-trat'),
+                        vision: $tr.attr('data-vision'),
+                        serie: $tr.attr('data-serie'),
+                        esf: esfVal,
+                        cil: cilVal,
+                        adi: parseFloat($tr.attr('data-adi')) || 0.00,
+                        esfStr: (esfVal >= 0 ? '+' : '-') + Math.abs(esfVal).toFixed(2),
+                        cilStr: '-' + Math.abs(cilVal).toFixed(2),
+                        gradLabel: $tr.attr('data-grad'),
+                        stock_sistema: stSis,
+                        cantidad: 0,
+                        no_escaneada: true,
+                        codigo_ejemplo: 'NO-ESCANEADA'
+                    });
+                    faltantesAgregados++;
+                }
+            });
+        }
+
+        $('#resumenConteoCB').text(totalEscaneadas + ' micas escaneadas | ' + lotesConteoCB.length + ' lotes (' + faltantesAgregados + ' faltantes en 0)');
 
         var $tbody = $('#tbodyPreviewConteoCB');
         $tbody.empty();
@@ -298,8 +397,13 @@ $(document).ready(function() {
         lotesConteoCB.forEach(function(item) {
             var stockResultante = (modo === 'acumular') ? (item.stock_sistema + item.cantidad) : item.cantidad;
             var dif = stockResultante - item.stock_sistema;
-            var badgeFinal = '<span class="badge bg-success fs-6">' + stockResultante + '</span>';
-            if (modo === 'acumular') {
+            var badgeFinal = '';
+            var trClass = item.no_escaneada ? 'table-danger' : '';
+            var cantLabel = item.no_escaneada ? '<span class="text-danger fw-bold">0 (No escaneada)</span>' : ('+' + item.cantidad);
+
+            if (item.no_escaneada) {
+                badgeFinal = `<span class="badge bg-danger fs-6">-${item.stock_sistema} Faltante</span> <small class="text-muted">(En sistema: ${item.stock_sistema}, Contado: 0)</small>`;
+            } else if (modo === 'acumular') {
                 badgeFinal = `<span class="badge bg-primary fs-6">${stockResultante}</span> <small class="text-success fw-bold">(+${item.cantidad})</small>`;
             } else {
                 var difTxt = dif === 0 ? 'Exacto' : (dif > 0 ? '+' + dif + ' Sobrante' : dif + ' Faltante');
@@ -307,12 +411,12 @@ $(document).ready(function() {
                 badgeFinal = `<span class="badge ${badgeColor} fs-6">${stockResultante}</span> <small class="text-muted">(${difTxt})</small>`;
             }
 
-            var tr = `<tr>
+            var tr = `<tr class="${trClass}">
                 <td><strong>${item.marca_nombre}</strong> <span class="badge bg-info text-dark">${item.tratamiento_nombre}</span></td>
                 <td>${item.material_nombre} (${item.serie})</td>
                 <td class="text-center font-monospace fw-bold">${item.gradLabel}</td>
                 <td class="text-center">${item.stock_sistema}</td>
-                <td class="text-center fw-bold text-primary fs-6">+${item.cantidad}</td>
+                <td class="text-center fw-bold text-primary fs-6">${cantLabel}</td>
                 <td class="text-center">${badgeFinal}</td>
             </tr>`;
             $tbody.append(tr);
@@ -321,7 +425,7 @@ $(document).ready(function() {
         $('#btnAplicarConteoCB').prop('disabled', false);
     }
 
-    $('#btnCompararConteoCB, #selUbicacionConteoCB, #selModoConteoCB').on('click change', function() {
+    $('#btnCompararConteoCB, #selUbicacionConteoCB, #selModoConteoCB, #chkIncluirFaltantesCero').on('click change', function() {
         procesarConteoCB();
     });
 
@@ -335,19 +439,19 @@ $(document).ready(function() {
         $('#txtConteoCB').focus();
     });
 
-    // Botón para DESHACER la última operación de conteo (Poner en 0 o Lote CB)
     $('#btnDeshacerConteo').on('click', function() {
         if (!confirm('↩️ ¿Deshacer la última operación de conteo físico y restaurar exactamente las existencias anteriores?')) {
             return;
         }
         var $btn = $(this);
-        $btn.prop('disabled', true).text('⏳ Restaurando...');
+        var originalText = $btn.html();
+        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Deshaciendo...');
         $.post('cb_lotes.php', { ajax_deshacer_ultimo_conteo: 1 }, function(res) {
             if (res && res.status === 'OK') {
                 alert(`✅ Se deshizo la operación: [${res.descripcion}].\nSe restauraron ${res.revertidos} graduaciones a su stock anterior.`);
                 location.reload();
             } else {
-                $btn.prop('disabled', false).text('↩️ Deshacer última operación');
+                $btn.prop('disabled', false).html(originalText);
                 alert('Aviso: ' + ((res && res.message) ? res.message : 'No se pudo deshacer'));
             }
         }, 'json');
@@ -366,14 +470,15 @@ $(document).ready(function() {
         }
 
         var $btn = $(this);
-        $btn.prop('disabled', true).text('Reiniciando...');
+        var originalText = $btn.text();
+        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Reiniciando...');
         $.post('cb_lotes.php', {
             ajax_reset_grupo_conteo: 1,
             id_marca: idMarca,
             id_tratamiento: idTrat,
             ubicacion: ubicacion
         }, function(res) {
-            $btn.prop('disabled', false).text('Poner en 0');
+            $btn.prop('disabled', false).text(originalText);
             if (res && res.status === 'OK') {
                 alert(`✅ Se pusieron en 0 (${res.afectados} graduaciones) de ${nombreMarca} (${nombreTrat}). ¡Ya puedes empezar a escanear o sumar micas!`);
                 location.reload();
@@ -383,9 +488,63 @@ $(document).ready(function() {
         }, 'json');
     });
 
+    // Controles de Foto Inicial (Snapshot) y Filtro de Discrepancias (Faltantes / Sobrantes)
+    var soloDiscrepanciasActivo = false;
+    $('#btnTomarSnapshot').on('click', function() {
+        if (!confirm('📸 ¿Guardar el stock actual como Foto Inicial antes de contar?\n\nEsto te permitirá comparar exactamente qué micas faltaron o sobraron al finalizar tu conteo físico (incluso si usas Poner en 0 y cuentas en varios lotes).')) return;
+        var $btn = $(this);
+        var originalText = $btn.html();
+        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Guardando...');
+        $.post('cb_lotes.php', { ajax_snapshot_conteo: 1, accion_snap: 'tomar' }, function(res) {
+            if (res && res.status === 'OK') {
+                alert('✅ Foto Inicial guardada (' + res.fecha + '). Ahora puedes realizar tu conteo y ver las discrepancias en tiempo real.');
+                location.reload();
+            } else {
+                $btn.prop('disabled', false).html(originalText);
+                alert('Error al guardar foto inicial.');
+            }
+        }, 'json');
+    });
+
+    $('#btnLimpiarSnapshot').on('click', function() {
+        if (!confirm('¿Cerrar la sesión de comparación contra Foto Inicial?')) return;
+        $.post('cb_lotes.php', { ajax_snapshot_conteo: 1, accion_snap: 'limpiar' }, function() {
+            location.reload();
+        }, 'json');
+    });
+
+    $('#btnFiltroDiscrepancias').on('click', function() {
+        soloDiscrepanciasActivo = !soloDiscrepanciasActivo;
+        var $btn = $(this);
+        if (soloDiscrepanciasActivo) {
+            $btn.removeClass('btn-outline-danger').addClass('btn-danger').text('🚨 Viendo Solo Discrepancias (Clic para ver todas)');
+            var vis = 0;
+            $('#tbodyConteo tr').each(function() {
+                if ($(this).attr('data-discrepancia') === '1') {
+                    $(this).show();
+                    vis++;
+                } else {
+                    $(this).hide();
+                }
+            });
+            $('#contadorResultados').text(vis + ' discrepancias (faltantes / sobrantes)');
+        } else {
+            $btn.removeClass('btn-danger').addClass('btn-outline-danger').text('🚨 Ver Solo Discrepancias (Faltantes / Sobrantes)');
+            $('#buscadorConteo').trigger('keyup');
+        }
+    });
+
     $('#btnAplicarConteoCB').on('click', function() {
         if (lotesConteoCB.length === 0) return;
         var modo = $('#selModoConteoCB').val() || 'acumular';
+        // En modo acumulativo enviamos solo las escaneadas (>0); en modo reemplazo enviamos también las faltantes en 0 si el check está activo
+        var lotesAEnviar = (modo === 'acumular')
+            ? lotesConteoCB.filter(function(it) { return !it.no_escaneada && it.cantidad > 0; })
+            : lotesConteoCB;
+        if (lotesAEnviar.length === 0) {
+            alert('No hay micas con cantidad mayor a 0 para sumar.');
+            return;
+        }
         var msgConfirm = (modo === 'acumular')
             ? '🔄 MODO ACUMULATIVO: Las micas escaneadas en este lote SE SUMARÁN a lo que ya tienes en el sistema. ¿Continuar?'
             : '🎯 MODO REEMPLAZO: El stock de estas graduaciones se fijará exactamente en la cantidad de este lote. ¿Continuar?';
@@ -400,7 +559,7 @@ $(document).ready(function() {
             origen: 'conteo',
             ubicacion: ubicacion,
             modo_conteo: modo,
-            lotes: JSON.stringify(lotesConteoCB)
+            lotes: JSON.stringify(lotesAEnviar)
         }, function(res) {
             $btn.text('✅ Aplicar Lote de Conteo');
             if (res && res.status === 'OK') {
@@ -454,7 +613,18 @@ $(document).ready(function() {
                         var stNuevo = parseInt(json.stock_nuevo, 10) || 0;
                         $tr.attr('data-stock', stNuevo);
                         var badgeCrit = stNuevo <= 1 ? ' <span class="badge bg-danger ms-1">Crítico</span>' : '';
-                        $tr.find('td').eq(7).html(stNuevo + badgeCrit);
+                        $tr.find('.cell-stock-actual').html(stNuevo + badgeCrit);
+                        if ($tr.attr('data-has-snap') === '1') {
+                            var stIni = parseInt($tr.attr('data-inicial'), 10) || 0;
+                            var difS = stNuevo - stIni;
+                            $tr.attr('data-discrepancia', difS !== 0 ? '1' : '0');
+                            var htmlD = difS === 0
+                                ? `<span class="badge bg-secondary">0 (Antes: ${stIni})</span>`
+                                : (difS < 0
+                                    ? `<span class="badge bg-danger">${difS} Faltante (Antes: ${stIni})</span>`
+                                    : `<span class="badge bg-success">+${difS} Sobrante (Antes: ${stIni})</span>`);
+                            $tr.find('.cell-dif-snap').attr('data-sort', difS).html(htmlD);
+                        }
                         $tr.toggleClass('table-danger fw-bold', stNuevo <= 1);
                         $('#btnDeshacerConteo').prop('disabled', false);
                         setTimeout(function() {

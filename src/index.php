@@ -40,46 +40,7 @@ $verEstatus = isset($_GET['estatus']) && in_array($_GET['estatus'], ['abierta', 
 include 'header.php';
 ?>
 
-<div class="row g-4">
-    <div class="col-lg-4">
-        <div class="card p-4 mb-3 border-top border-4 border-success">
-            <div class="d-flex justify-content-between align-items-center mb-3">
-                <h5 class="fw-bold mb-0">🧾 Abrir Nueva Nota</h5>
-                <button type="button" class="btn btn-sm btn-outline-primary fw-bold" data-bs-toggle="collapse" data-bs-target="#boxClienteRapido">
-                    + Nuevo Cliente
-                </button>
-            </div>
-            <form method="POST">
-                <label class="small fw-bold text-secondary mb-1">Cliente / Óptica:</label>
-                <select name="id_cliente" class="form-select select-filtrable mb-3" required>
-                    <option value="">Seleccione cliente...</option>
-                    <?php 
-                    $res = $conn->query("SELECT id_cliente, optica, nombre FROM clientes ORDER BY optica ASC, nombre ASC");
-                    while ($row = $res->fetch_assoc()) {
-                        $label = formatoClienteLabel($row['optica'], $row['nombre'], false);
-                        echo "<option value='{$row['id_cliente']}'>{$label}</option>";
-                    }
-                    ?>
-                </select>
-                <button type="submit" name="nueva_nota" class="btn btn-success w-100 fw-bold mt-2 shadow-sm">🚀 Abrir Nueva Nota</button>
-            </form>
-
-            <div class="collapse mt-3" id="boxClienteRapido">
-                <div class="card card-body bg-light border p-3">
-                    <h6 class="fw-bold text-primary mb-2 small">👤 Alta Rápida de Cliente + Abrir Nota</h6>
-                    <form method="POST">
-                        <input type="text" name="optica" class="form-control form-control-sm mb-2" placeholder="Óptica (ej. Luxor)">
-                        <input type="text" name="nombre" class="form-control form-control-sm mb-2" placeholder="Nombre completo *" required>
-                        <input type="text" name="telefono" class="form-control form-control-sm mb-2" placeholder="Teléfono">
-                        <button type="submit" name="crear_cliente_y_nota" class="btn btn-sm btn-primary w-100 fw-bold">Guardar y Abrir Nota</button>
-                    </form>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <div class="col-lg-8">
-        <?php
+<?php
         $whereSql = "WHERE n.estatus = 'abierta'";
         if ($verEstatus === 'cerrada') {
             $whereSql = "WHERE n.estatus = 'cerrada'";
@@ -113,43 +74,82 @@ include 'header.php';
                 $listaNotas[] = $r;
             }
         }
-        ?>
-        <div class="card p-4">
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                <div>
-                    <h5 class="fw-bold mb-0">
-                        <?php echo $verEstatus === 'abierta' ? '📂 Notas Abiertas' : ($verEstatus === 'cerrada' ? '✅ Notas Cerradas' : '📚 Historial de Notas'); ?>
-                    </h5>
-                    <small class="text-muted">Saldo pendiente en listado: <strong class="text-danger">$<?php echo number_format($sumaSaldoVista, 2); ?></strong></small>
-                </div>
-                <div class="btn-group btn-group-sm" role="group">
-                    <a href="?estatus=abierta" class="btn <?php echo $verEstatus === 'abierta' ? 'btn-primary fw-bold' : 'btn-outline-secondary'; ?>">Abiertas</a>
-                    <a href="?estatus=cerrada" class="btn <?php echo $verEstatus === 'cerrada' ? 'btn-primary fw-bold' : 'btn-outline-secondary'; ?>">Cerradas</a>
-                    <a href="?estatus=todas" class="btn <?php echo $verEstatus === 'todas' ? 'btn-primary fw-bold' : 'btn-outline-secondary'; ?>">Todas</a>
+?>
+<div class="row g-4">
+    <div class="col-lg-4">
+        <div class="card shadow-sm border-0 mb-3">
+            <div class="card-header bg-success text-white">
+                <h5 class="fw-bold mb-0">🧾 Abrir Nueva Nota</h5>
+            </div>
+            <div class="card-body">
+                <form method="POST" id="formNuevaNota">
+                    <label class="small fw-bold text-secondary mb-1">Cliente / Óptica:</label>
+                    <select name="id_cliente" class="form-select select-filtrable mb-3" required>
+                        <option value="">Seleccione cliente...</option>
+                        <?php 
+                        $res = $conn->query("SELECT id_cliente, optica, nombre FROM clientes ORDER BY optica ASC, nombre ASC");
+                        while ($row = $res->fetch_assoc()) {
+                            $label = formatoClienteLabel($row['optica'], $row['nombre'], false);
+                            echo "<option value='{$row['id_cliente']}'>{$label}</option>";
+                        }
+                        ?>
+                    </select>
+                    <button type="submit" name="nueva_nota" id="btnSubmitNota" class="btn btn-success w-100 fw-bold shadow-sm">🚀 Abrir Nueva Nota</button>
+                </form>
+
+                <div class="mt-4 pt-3 border-top">
+                    <button type="button" class="btn btn-sm btn-outline-primary fw-bold w-100" data-bs-toggle="collapse" data-bs-target="#boxClienteRapido">
+                        + Nuevo Cliente Rápido
+                    </button>
+                    <div class="collapse mt-3" id="boxClienteRapido">
+                        <div class="card card-body bg-light border-0 p-3">
+                            <h6 class="fw-bold text-primary mb-2 small">👤 Alta Rápida de Cliente</h6>
+                            <form method="POST" id="formClienteRapido">
+                                <input type="text" name="optica" class="form-control form-control-sm mb-2" placeholder="Óptica">
+                                <input type="text" name="nombre" class="form-control form-control-sm mb-2" placeholder="Nombre completo *" required>
+                                <input type="text" name="telefono" class="form-control form-control-sm mb-2" placeholder="Teléfono">
+                                <button type="submit" name="crear_cliente_y_nota" id="btnSubmitClienteRapido" class="btn btn-sm btn-primary w-100 fw-bold">Guardar y Abrir Nota</button>
+                            </form>
+                        </div>
+                    </div>
                 </div>
             </div>
+        </div>
+    </div>
 
-            <div class="row g-2 mb-3 align-items-center">
-                <div class="col-sm-8">
-                    <input type="text" class="form-control form-control-sm" data-filter-table="#tablaNotasIndex" data-filter-count="#contadorNotasIndex" placeholder="🔍 Filtrar por # nota, óptica, cliente, fecha o monto...">
+    <div class="col-lg-8">
+        <div class="card shadow-sm border-0">
+            <div class="card-body">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <div>
+                        <h5 class="fw-bold mb-0">
+                            <?php echo $verEstatus === 'abierta' ? '📂 Notas Abiertas' : ($verEstatus === 'cerrada' ? '✅ Notas Cerradas' : '📚 Historial de Notas'); ?>
+                        </h5>
+                        <small class="text-muted">Saldo pendiente: <strong class="text-danger">$<?php echo number_format($sumaSaldoVista, 2); ?></strong></small>
+                    </div>
+                    <div class="btn-group btn-group-sm" role="group">
+                        <a href="?estatus=abierta" class="btn <?php echo $verEstatus === 'abierta' ? 'btn-primary fw-bold' : 'btn-outline-secondary'; ?>">Abiertas</a>
+                        <a href="?estatus=cerrada" class="btn <?php echo $verEstatus === 'cerrada' ? 'btn-primary fw-bold' : 'btn-outline-secondary'; ?>">Cerradas</a>
+                        <a href="?estatus=todas" class="btn <?php echo $verEstatus === 'todas' ? 'btn-primary fw-bold' : 'btn-outline-secondary'; ?>">Todas</a>
+                    </div>
                 </div>
-                <div class="col-sm-4 text-sm-end">
-                    <span id="contadorNotasIndex" data-label="notas" class="badge bg-secondary py-2 px-3 w-100"><?php echo count($listaNotas); ?> notas</span>
-                </div>
-            </div>
 
-            <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0" id="tablaNotasIndex">
-                    <thead class="table-dark">
-                        <tr>
-                            <th onclick="sortTable(0, 'tablaNotasIndex')">ID ↕</th>
-                            <th onclick="sortTable(1, 'tablaNotasIndex')">Óptica - Cliente ↕</th>
-                            <th onclick="sortTable(2, 'tablaNotasIndex')">Fecha ↕</th>
-                            <th class="text-end" onclick="sortTable(3, 'tablaNotasIndex')">Total ↕</th>
-                            <th class="text-end" onclick="sortTable(4, 'tablaNotasIndex')">Saldo ↕</th>
-                            <th class="text-center">Acción</th>
-                        </tr>
-                    </thead>
+                <div class="mb-3">
+                    <input type="text" class="form-control" data-filter-table="#tablaNotasIndex" data-filter-count="#contadorNotasIndex" placeholder="🔍 Filtrar notas (id, óptica, cliente, fecha o monto)...">
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0" id="tablaNotasIndex">
+                        <thead class="table-dark">
+                            <tr>
+                                <th>ID ↕</th>
+                                <th>Óptica - Cliente ↕</th>
+                                <th>Fecha ↕</th>
+                                <th class="text-end">Total ↕</th>
+                                <th class="text-end">Saldo ↕</th>
+                                <th class="text-center">Acción</th>
+                            </tr>
+                        </thead>
                     <tbody>
                         <?php if (empty($listaNotas)): ?>
                             <tr id="trVacio"><td colspan="6" class="text-center text-muted py-4">No hay notas para mostrar en esta vista.</td></tr>
@@ -189,4 +189,14 @@ include 'header.php';
     </div>
 </div>
 
+<script>
+$(document).ready(function() {
+    $('#formNuevaNota').on('submit', function() {
+        $('#btnSubmitNota').prop('disabled', true).html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Abriendo...');
+    });
+    $('#formClienteRapido').on('submit', function() {
+        $('#btnSubmitClienteRapido').prop('disabled', true).html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Guardando...');
+    });
+});
+</script>
 <?php include 'footer.php'; ?>

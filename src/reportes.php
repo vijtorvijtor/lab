@@ -98,33 +98,33 @@ $saldoGlobal = round((float)($kpiVt['ventas_totales'] ?? 0) - (float)($kpiVt['ab
 ?>
 
 <div class="row g-3 mb-4">
-    <div class="col-md-4">
-        <div class="card p-3 border-start border-4 border-success h-100">
+    <div class="col-sm-6 col-lg-4">
+        <div class="card p-3 border-start border-4 border-success h-100 shadow-sm">
             <div class="d-flex justify-content-between align-items-center mb-2">
-                <h6 class="fw-bold mb-0">🧾 Reporte de Ventas y Saldos</h6>
+                <h6 class="fw-bold mb-0">🧾 Ventas y Saldos</h6>
                 <span class="badge bg-danger">Por cobrar: $<?php echo number_format(max(0, $saldoGlobal), 2); ?></span>
             </div>
-            <p class="small text-muted mb-3">Historial completo de notas, montos vendidos, abonos y saldos pendientes.</p>
+            <p class="small text-muted mb-3">Historial de notas, ventas, abonos y saldos pendientes.</p>
             <a href="?export=ventas" class="btn btn-success fw-bold w-100 mt-auto">📥 Descargar Ventas (CSV)</a>
         </div>
     </div>
-    <div class="col-md-4">
-        <div class="card p-3 border-start border-4 border-primary h-100">
+    <div class="col-sm-6 col-lg-4">
+        <div class="card p-3 border-start border-4 border-primary h-100 shadow-sm">
             <div class="d-flex justify-content-between align-items-center mb-2">
-                <h6 class="fw-bold mb-0">📦 Reporte de Inventario</h6>
+                <h6 class="fw-bold mb-0">📦 Inventario</h6>
                 <span class="badge bg-primary"><?php echo number_format((int)($kpiSt['total_piezas'] ?? 0)); ?> micas</span>
             </div>
-            <p class="small text-muted mb-3">Existencias actuales por ubicación y alertas críticas (<?php echo (int)($kpiSt['total_criticas'] ?? 0); ?> en stock &le;1).</p>
+            <p class="small text-muted mb-3">Existencias por ubicación y alertas (<?php echo (int)($kpiSt['total_criticas'] ?? 0); ?> críticas).</p>
             <a href="?export=inventario" class="btn btn-primary fw-bold w-100 mt-auto">📥 Descargar Inventario (CSV)</a>
         </div>
     </div>
-    <div class="col-md-4">
-        <div class="card p-3 border-start border-4 border-dark h-100">
+    <div class="col-sm-12 col-lg-4">
+        <div class="card p-3 border-start border-4 border-dark h-100 shadow-sm">
             <div class="d-flex justify-content-between align-items-center mb-2">
                 <h6 class="fw-bold mb-0">📋 Bitácora Kardex</h6>
                 <span class="badge bg-secondary">Auditoría</span>
             </div>
-            <p class="small text-muted mb-3">Entradas por lotes, salidas por notas de venta y ajustes de conteo físico.</p>
+            <p class="small text-muted mb-3">Entradas, salidas y ajustes de conteo físico.</p>
             <a href="?export=kardex" class="btn btn-dark fw-bold w-100 mt-auto">📥 Descargar Kardex (CSV)</a>
         </div>
     </div>
@@ -133,14 +133,15 @@ $saldoGlobal = round((float)($kpiVt['ventas_totales'] ?? 0) - (float)($kpiVt['ab
 <!-- Tabla en vivo de últimos movimientos de Kardex -->
 <div class="card p-4 shadow-sm">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-        <h5 class="fw-bold mb-0">🕒 Últimos Movimientos de Inventario (Kardex en Vivo)</h5>
-        <div style="min-width: 280px;">
-            <input type="text" class="form-control form-control-sm" data-filter-table="#tablaKardexRep" data-filter-count="#cntKardexRep" placeholder="🔍 Filtrar por marca, graduación, tipo o nota...">
+        <h5 class="fw-bold mb-0">🕒 Últimos Movimientos (Kardex)</h5>
+        <div class="d-flex gap-2 align-items-center">
+            <span id="cntKardexRep" class="small text-muted fw-bold"></span>
+            <input type="text" class="form-control form-control-sm" style="max-width: 250px;" data-filter-table="#tablaKardexRep" data-filter-count="#cntKardexRep" placeholder="🔍 Filtrar movimientos...">
         </div>
     </div>
     <div class="table-responsive">
         <table class="table table-sm table-hover align-middle mb-0" id="tablaKardexRep">
-            <thead class="table-dark">
+            <thead class="table-light">
                 <tr>
                     <th onclick="sortTable(0, 'tablaKardexRep')">Fecha ↕</th>
                     <th onclick="sortTable(1, 'tablaKardexRep')">Tipo ↕</th>
@@ -148,7 +149,7 @@ $saldoGlobal = round((float)($kpiVt['ventas_totales'] ?? 0) - (float)($kpiVt['ab
                     <th class="text-center" onclick="sortTable(3, 'tablaKardexRep')">Cant. ↕</th>
                     <th class="text-center" onclick="sortTable(4, 'tablaKardexRep')">Stock Ant. ↕</th>
                     <th class="text-center" onclick="sortTable(5, 'tablaKardexRep')">Stock Nuevo ↕</th>
-                    <th onclick="sortTable(6, 'tablaKardexRep')">Detalle / Motivo ↕</th>
+                    <th onclick="sortTable(6, 'tablaKardexRep')">Detalle ↕</th>
                 </tr>
             </thead>
             <tbody>
@@ -184,4 +185,11 @@ $saldoGlobal = round((float)($kpiVt['ventas_totales'] ?? 0) - (float)($kpiVt['ab
     </div>
 </div>
 
-<?php include 'footer.php'; ?>
+    <script>
+    $(document).ready(function() {
+        // Inicializar contador
+        var count = $('#tablaKardexRep tbody tr').length;
+        $('#cntKardexRep').text(count + ' movimientos');
+    });
+    </script>
+    <?php include 'footer.php'; ?>

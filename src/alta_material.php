@@ -111,7 +111,8 @@ include 'header.php';
 
             <form id="formInventario">
                 <div class="row g-3">
-                    <div class="col-md-3">
+                    <!-- Fila 1: Graduación, Visión, Adición -->
+                    <div class="col-12 col-md-6 col-lg-4">
                         <div class="d-flex justify-content-between align-items-center mb-1">
                             <label class="small fw-bold mb-0">Graduación</label>
                             <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 fw-bold" id="btnToggleNuevaGrad" title="Agregar graduación inexistente">+ Nueva</button>
@@ -147,7 +148,8 @@ include 'header.php';
                             </div>
                         </div>
                     </div>
-                    <div class="col-md-2">
+                    
+                    <div class="col-6 col-md-3 col-lg-2">
                         <label class="small fw-bold">Visión</label>
                         <select name="vision" id="vision" class="select-filtrable form-select" onchange="toggleAdi(this.value)">
                             <?php
@@ -162,47 +164,51 @@ include 'header.php';
                             ?>
                         </select>
                     </div>
-                    <div class="col-md-2" id="divAdi" style="display:none;">
+                    
+                    <div class="col-6 col-md-3 col-lg-2" id="divAdi" style="display:none;">
                         <label class="small fw-bold">Adición</label>
                         <select name="adiccion" class="select-filtrable form-select">
                             <?php for($a=0.75; $a<=3.75; $a+=0.25) echo "<option value='".sprintf("%+0.2f", $a)."'>+".sprintf("%0.2f", $a)."</option>"; ?>
                         </select>
                     </div>
-                    <div class="col-md-2">
+
+                    <!-- Fila 2: Marca, Material, Tratamiento, Serie, Ubicación, Cantidad -->
+                    <div class="col-6 col-md-4 col-lg-2">
                         <label class="small fw-bold">Marca</label>
                         <select name="id_marca" class="select-filtrable form-select">
                             <?php $res = $conn->query("SELECT * FROM marcas"); while($r=$res->fetch_assoc()) echo "<option value='{$r['id_marca']}'>{$r['nombre']}</option>"; ?>
                         </select>
                     </div>
-                    <div class="col-md-2">
+                    <div class="col-6 col-md-4 col-lg-2">
                         <label class="small fw-bold">Material</label>
                         <select name="id_material" class="select-filtrable form-select">
                             <?php $res = $conn->query("SELECT * FROM materiales"); while($r=$res->fetch_assoc()) echo "<option value='{$r['id_material']}'>{$r['nombre']}</option>"; ?>
                         </select>
                     </div>
-                    <div class="col-md-2">
+                    <div class="col-6 col-md-4 col-lg-2">
                         <label class="small fw-bold">Tratamiento</label>
                         <select name="id_tratamiento" class="select-filtrable form-select">
                             <?php $res = $conn->query("SELECT * FROM tratamientos"); while($r=$res->fetch_assoc()) echo "<option value='{$r['id_tratamiento']}'>{$r['nombre']}</option>"; ?>
                         </select>
                     </div>
-                    <div class="col-md-2">
+                    <div class="col-6 col-md-4 col-lg-2">
                         <label class="small fw-bold">Serie</label>
                         <select name="serie" class="select-filtrable form-select">
                             <?php $res = $conn->query("SELECT * FROM series"); while($r=$res->fetch_assoc()) echo "<option value='{$r['nombre']}'>{$r['nombre']}</option>"; ?>
                         </select>
                     </div>
-                    <div class="col-md-2">
+                    <div class="col-6 col-md-4 col-lg-2">
                         <label class="small fw-bold">Ubicación</label>
                         <select name="ubicacion" class="select-filtrable form-select">
                             <?php $res = $conn->query("SELECT * FROM ubicaciones"); while($r=$res->fetch_assoc()) echo "<option value='{$r['nombre']}'>{$r['nombre']}</option>"; ?>
                         </select>
                     </div>
-                    <div class="col-md-2">
-                        <label class="small fw-bold">Cantidad a Ingresar</label>
+                    <div class="col-6 col-md-4 col-lg-2">
+                        <label class="small fw-bold">Cantidad</label>
                         <input type="number" name="cantidad" id="cantidad" class="form-control fw-bold text-center text-primary" value="1" min="1" required>
                     </div>
-                    <div class="col-md-2 align-self-end">
+                    
+                    <div class="col-12 col-md-12 col-lg-12 text-end">
                         <button type="button" id="btnGuardar" class="btn btn-primary w-100 fw-bold">Guardar Lote (+)</button>
                     </div>
                 </div>
@@ -315,7 +321,7 @@ $(document).ready(function() {
         toggleAdi($(this).val());
     });
 
-    function enviarFormulario() {
+    function enviarFormulario(callback) {
         var data = [];
         var visionActual = ($('#vision').val() || '').toLowerCase();
         var llevaAdi = (visionActual.indexOf('bifocal') !== -1 || visionActual.indexOf('progresivo') !== -1) && $('#divAdi').is(':visible');
@@ -336,6 +342,7 @@ $(document).ready(function() {
         data.push({name: 'ajax', value: 1});
 
         $.post('alta_material.php', data, function(res) {
+            if (callback) callback();
             try {
                 var json = typeof res === 'object' ? res : JSON.parse(res);
                 if(json.status === 'OK') {
@@ -414,14 +421,19 @@ $(document).ready(function() {
     });
 
     $('#btnGuardar').click(function() {
-        enviarFormulario();
+        var $btn = $(this);
+        var originalText = $btn.text();
+        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Guardando...');
+        enviarFormulario(function() {
+            $btn.prop('disabled', false).text(originalText);
+        });
     });
 
     // Permitir Enter en el input de cantidad para guardar directamente
     $('#cantidad').keypress(function(e) {
         if(e.which == 13) {
             e.preventDefault();
-            enviarFormulario();
+            $('#btnGuardar').click();
         }
     });
 
@@ -438,8 +450,17 @@ $(document).ready(function() {
         var totalValidos = sum.totalValidos;
 
         if (errores.length > 0) {
-            $('#erroresCB').removeClass('d-none').html('⚠️ <strong>Códigos omitidos (' + errores.length + '):</strong><br>' + errores.slice(0, 5).join('<br>'));
+            var htmlErr = '<div class="d-flex justify-content-between align-items-center mb-1">' +
+                '<span>⚠️ <strong>Lista completa de códigos omitidos (' + errores.length + '):</strong></span>' +
+                '<button type="button" class="btn btn-xs btn-outline-dark py-0 px-2 small" onclick="navigator.clipboard.writeText(window._ultimosErroresCB.join(\'\\n\')); alert(\'Lista copiada al portapapeles\');">📋 Copiar lista</button>' +
+                '</div>' +
+                '<div style="max-height: 160px; overflow-y: auto; background: #fff8e5; padding: 6px; border: 1px solid #f0ad4e; font-family: monospace; font-size: 0.8rem;">' +
+                errores.map(function(e, idx) { return (idx + 1) + '. ' + e; }).join('<br>') +
+                '</div>';
+            window._ultimosErroresCB = errores;
+            $('#erroresCB').removeClass('d-none').html(htmlErr);
         } else {
+            window._ultimosErroresCB = [];
             $('#erroresCB').addClass('d-none').html('');
         }
 

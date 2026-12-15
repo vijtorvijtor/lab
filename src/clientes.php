@@ -55,50 +55,57 @@ if ($resCli) {
 
 <div class="row g-4">
     <div class="col-lg-4">
-        <div class="card p-4 border-top border-4 border-primary">
-            <h5 class="fw-bold mb-3" id="tituloFormCliente">👤 Nuevo Cliente [+]</h5>
-            <form method="POST" id="formCliente">
-                <input type="hidden" name="id_cliente" id="inpIdCliente" value="">
-                <div class="mb-2">
-                    <label class="small fw-bold text-secondary">Óptica / Negocio:</label>
-                    <input type="text" name="optica" id="inpOptica" class="form-control" placeholder="Ej. Óptica Luxor">
-                </div>
-                <div class="mb-2">
-                    <label class="small fw-bold text-secondary">Nombre Completo *:</label>
-                    <input type="text" name="nombre" id="inpNombre" class="form-control" placeholder="Nombre del cliente" required>
-                </div>
-                <div class="mb-3">
-                    <label class="small fw-bold text-secondary">Teléfono:</label>
-                    <input type="text" name="telefono" id="inpTelefono" class="form-control" placeholder="Teléfono o WhatsApp">
-                </div>
-                <div class="d-flex gap-2">
-                    <button type="submit" name="add_cliente" id="btnSubmitCliente" class="btn btn-primary w-100 fw-bold">Registrar Cliente</button>
-                    <button type="button" id="btnCancelarEdicion" class="btn btn-outline-secondary d-none">Cancelar</button>
-                </div>
-            </form>
+        <div class="card shadow-sm border-0">
+            <div class="card-header bg-primary text-white">
+                <h5 class="fw-bold mb-0" id="tituloFormCliente">👤 Nuevo Cliente [+]</h5>
+            </div>
+            <div class="card-body">
+                <form method="POST" id="formCliente">
+                    <input type="hidden" name="id_cliente" id="inpIdCliente" value="">
+                    <div class="mb-3">
+                        <label class="small fw-bold text-secondary">Óptica / Negocio:</label>
+                        <input type="text" name="optica" id="inpOptica" class="form-control" placeholder="Ej. Óptica Luxor">
+                    </div>
+                    <div class="mb-3">
+                        <label class="small fw-bold text-secondary">Nombre Completo *:</label>
+                        <input type="text" name="nombre" id="inpNombre" class="form-control" placeholder="Nombre del cliente" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="small fw-bold text-secondary">Teléfono:</label>
+                        <input type="text" name="telefono" id="inpTelefono" class="form-control" placeholder="Teléfono o WhatsApp">
+                    </div>
+                    <div class="d-grid gap-2">
+                        <button type="submit" name="add_cliente" id="btnSubmitCliente" class="btn btn-primary fw-bold">Registrar Cliente</button>
+                        <button type="button" id="btnCancelarEdicion" class="btn btn-outline-secondary d-none">Cancelar</button>
+                    </div>
+                </form>
+            </div>
         </div>
     </div>
 
     <div class="col-lg-8">
-        <div class="card p-4">
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                <h5 class="fw-bold mb-0">📒 Directorio de Clientes</h5>
-                <span id="contadorClientes" data-label="clientes" class="badge bg-secondary py-2 px-3"><?php echo count($clientesLista); ?> clientes</span>
-            </div>
+        <div class="card shadow-sm border-0">
+            <div class="card-body">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <h5 class="fw-bold mb-0"><i class="bi bi-person-lines-fill"></i> 📒 Directorio de Clientes</h5>
+                    <span id="contadorClientes" class="badge bg-secondary py-2 px-3"><?php echo count($clientesLista); ?> clientes</span>
+                </div>
 
-            <input type="text" id="filtroNotas" data-filter-table="#tablaNotas" data-filter-count="#contadorClientes" class="form-control mb-3" placeholder="🔍 Buscar por óptica, nombre o teléfono (sin importar el orden)...">
+                <div class="mb-3">
+                    <input type="text" id="filtroNotas" data-filter-table="#tablaNotas" data-filter-count="#contadorClientes" class="form-control" placeholder="🔍 Buscar clientes (nombre, óptica, teléfono)...">
+                </div>
 
-            <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0" id="tablaNotas">
-                    <thead class="table-dark">
-                        <tr>
-                            <th onclick="sortTable(0, 'tablaNotas')">Óptica ↕</th>
-                            <th onclick="sortTable(1, 'tablaNotas')">Nombre ↕</th>
-                            <th onclick="sortTable(2, 'tablaNotas')">Teléfono ↕</th>
-                            <th class="text-center" onclick="sortTable(3, 'tablaNotas')">Notas ↕</th>
-                            <th class="text-end">Acciones</th>
-                        </tr>
-                    </thead>
+                <div class="table-responsive">
+                    <table class="table table-hover table-striped align-middle mb-0" id="tablaNotas">
+                        <thead class="table-dark">
+                            <tr>
+                                <th>Óptica ↕</th>
+                                <th>Nombre ↕</th>
+                                <th>Teléfono ↕</th>
+                                <th class="text-center">Notas ↕</th>
+                                <th class="text-end">Acciones</th>
+                            </tr>
+                        </thead>
                     <tbody>
                         <?php if (empty($clientesLista)): ?>
                             <tr id="trVacio"><td colspan="5" class="text-center text-muted py-4">No hay clientes registrados.</td></tr>
@@ -141,6 +148,12 @@ if ($resCli) {
 
 <script>
 $(document).ready(function() {
+    // Añadir spinner al enviar formulario
+    $('#formCliente').on('submit', function() {
+        var $btn = $('#btnSubmitCliente');
+        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Procesando...');
+    });
+
     $(document).on('click', '.btn-editar-cli', function() {
         var $b = $(this);
         $('#inpIdCliente').val($b.data('id'));
@@ -148,7 +161,7 @@ $(document).ready(function() {
         $('#inpNombre').val($b.data('nombre')).focus();
         $('#inpTelefono').val($b.data('telefono'));
         $('#tituloFormCliente').text('✏️ Editar Cliente #' + $b.data('id'));
-        $('#btnSubmitCliente').attr('name', 'upd_cliente').text('💾 Guardar Cambios').removeClass('btn-primary').addClass('btn-warning text-dark');
+        $('#btnSubmitCliente').attr('name', 'upd_cliente').text('💾 Guardar Cambios').removeClass('btn-primary').addClass('btn-warning');
         $('#btnCancelarEdicion').removeClass('d-none');
         window.scrollTo({ top: 0, behavior: 'smooth' });
     });
@@ -157,7 +170,7 @@ $(document).ready(function() {
         $('#inpIdCliente').val('');
         $('#inpOptica, #inpNombre, #inpTelefono').val('');
         $('#tituloFormCliente').text('👤 Nuevo Cliente [+]');
-        $('#btnSubmitCliente').attr('name', 'add_cliente').text('Registrar Cliente').removeClass('btn-warning text-dark').addClass('btn-primary');
+        $('#btnSubmitCliente').attr('name', 'add_cliente').text('Registrar Cliente').removeClass('btn-warning').addClass('btn-primary').prop('disabled', false);
         $(this).addClass('d-none');
     });
 });
