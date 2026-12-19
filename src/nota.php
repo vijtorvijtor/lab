@@ -376,8 +376,27 @@ $saldoPendiente = $totalVenta - $totalAbonos;
             </div>
         </div>
 
+        <?php
+        $serviciosCat = [];
+        $resServCat = $conn->query("SELECT * FROM servicios_catalogo ORDER BY id_servicio ASC");
+        if ($resServCat) {
+            while ($sc = $resServCat->fetch_assoc()) {
+                $serviciosCat[] = $sc;
+            }
+        }
+        if (empty($serviciosCat)) {
+            $serviciosDefault = ['Bisel', 'Reparacion', 'Taladro', 'Facetado', 'Ranurado'];
+            foreach ($serviciosDefault as $sDef) {
+                $serviciosCat[] = ['nombre' => $sDef, 'precio_base' => 0.00];
+            }
+        }
+        $precioPrimerServ = isset($serviciosCat[0]) ? number_format((float)$serviciosCat[0]['precio_base'], 2, '.', '') : '0.00';
+        ?>
         <div class="card shadow-sm border-0 mb-3">
-            <div class="card-header bg-warning text-dark fw-bold">🔧 Agregar Servicio</div>
+            <div class="card-header bg-warning text-dark fw-bold d-flex justify-content-between align-items-center">
+                <span>🔧 Agregar Servicio</span>
+                <a href="catalogos.php" class="btn btn-sm btn-outline-dark py-0 px-2 small" title="Configurar precios base">⚙️ Precios</a>
+            </div>
             <div class="card-body">
                 <form class="d-flex flex-column gap-2" id="formServicioNota" onsubmit="return false;">
                     <select name="tipo_servicio" id="selTipoServicio" class="form-select">
