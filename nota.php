@@ -69,8 +69,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
                     $conn->query("UPDATE micas SET stock_actual = $stNuevo WHERE id_mica = $idM");
                     registrarMovimientoKardex($conn, $idM, 'salida', $cant, $stAnt, $stNuevo, "Venta en Nota #$idNota");
                 } else {
-                    $tipoServ = trim($conn->real_escape_string($tipo));
-                    $descServ = !empty($it['descripcion']) ? trim($conn->real_escape_string($it['descripcion'])) : $tipoServ;
+                    $tipoServ = trim($tipo);
+                    $descServ = !empty($it['descripcion']) ? trim($it['descripcion']) : $tipoServ;
                     $stmt = $conn->prepare("INSERT INTO partidas (id_nota, tipo_partida, cantidad, descripcion, precio_unitario, descuento_porcentaje, subtotal, fecha_partida) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
                     $stmt->bind_param("isisddds", $idNota, $tipoServ, $cant, $descServ, $pUnit, $desc, $sub, $fecha);
                     $stmt->execute();
@@ -136,8 +136,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
             $stmtA->execute();
         }
     } elseif ($action === 'update_estatus' && $esAdmin) {
-        $nuevoEstatus = $conn->real_escape_string($_POST['estatus'] ?? 'abierta');
-        $conn->query("UPDATE notas SET estatus = '$nuevoEstatus' WHERE id_nota = $idNota");
+        $nuevoEstatus = in_array($_POST['estatus'] ?? '', ['abierta', 'cerrada', 'cancelada'], true) ? $_POST['estatus'] : 'abierta';
+        $stmtEst = $conn->prepare("UPDATE notas SET estatus = ? WHERE id_nota = ?");
+        $stmtEst->bind_param("si", $nuevoEstatus, $idNota);
+        $stmtEst->execute();
     }
 
     // Recalcular estado completo para devolver al cliente sin recargar

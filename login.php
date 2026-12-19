@@ -1,83 +1,128 @@
 <?php
-session_start ();
+require_once 'db.php';
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+// Cerrar sesión explícitamente
+if (isset($_GET['logout'])) {
+    session_unset();
+    session_destroy();
+    header("Location: login.php");
+    exit();
+}
+
+// Si ya tiene sesión activa y vigente (< 10 min), enviar a index.php
+if (isset($_SESSION['usuario_id'])) {
+    if (!isset($_SESSION['last_activity']) || (time() - $_SESSION['last_activity']) <= 600) {
+        $_SESSION['last_activity'] = time();
+        header("Location: index.php");
+        exit();
+    } else {
+        session_unset();
+        session_destroy();
+        session_start();
+    }
+}
+
+$errorMsg = '';
+if (isset($_GET['timeout'])) {
+    $errorMsg = 'Tu sesión se cerró automáticamente tras 10 minutos de inactividad.';
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
+    $u = trim($_POST['username'] ?? '');
+    $p = $_POST['password'] ?? '';
+    $stmt = $conn->prepare("SELECT * FROM usuarios WHERE username = ? LIMIT 1");
+    $stmt->bind_param("s", $u);
+    $stmt->execute();
+    $res = $stmt->get_result()->fetch_assoc();
+    if ($res && password_verify($p, $res['password'])) {
+        session_regenerate_id(true);
+        $_SESSION['usuario_id'] = $res['id_usuario'];
+        $_SESSION['username'] = $res['username'];
+        $_SESSION['rol'] = $res['rol'];
+        $_SESSION['last_activity'] = time();
+        header("Location: index.php");
+        exit();
+    } else {
+        $errorMsg = 'Usuario o contraseña incorrectos.';
+    }
+}
 ?>
 <!DOCTYPE html>
-
-<html>
+<html lang="es">
 <head>
- 	<meta http-equiv="Content-Type" content="text/html; charset=utf-8" >
-  	<meta name="viewport" content="width=device-width, initial-scale=1" >
-  	<link rel="stylesheet" href="css/estilos.css?<?php echo time(); ?>" > 
-  	<link rel="stylesheet" href="jquery.mobile/jquery.mobile.min.css" > 
-  	<script src="jquery/jquery.min.js"></script>
-  	<script src="jquery/jquery-ui.min.js"></script>
-  	<link href="jquery/jquery-ui.css" rel="stylesheet" >
-  	<link href="jquery/select2.min.css" rel="stylesheet" >
-	<script src="jquery/select2.min.js"></script>	
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Iniciar Sesión - ÓpticaLab</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body {
+            background: linear-gradient(135deg, #f0f4f8 0%, #d9e2ec 100%);
+            font-family: 'Segoe UI', Tahoma, sans-serif;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 15px;
+        }
+        .login-card {
+            border-radius: 18px;
+            border: none;
+            overflow: hidden;
+            max-width: 410px;
+            width: 100%;
+        }
+        .login-header {
+            background: linear-gradient(135deg, #6a11cb 0%, #2575fc 100%);
+            color: #fff;
+            padding: 28px 20px;
+            text-align: center;
+        }
+        .btn-primary {
+            background-color: #ff5e62;
+            border: none;
+            padding: 11px;
+            font-size: 1rem;
+            border-radius: 10px;
+        }
+        .btn-primary:hover {
+            background-color: #ff9966;
+        }
+        .form-control {
+            border-radius: 10px;
+            padding: 11px 14px;
+        }
+    </style>
 </head>
 <body>
-<div id="loc" class="infoCon"></div>
-<div id="org" class="infoCon"></div>
-<div id="browser" class="infoCon"></div>
-<div id="ip" class="infoCon"></div>
-
-
-
-<center>
-	<fieldset style="background-color:var(--fondo); padding: 1px 1px 1px 1px color=var(--nones) " >
-	<legend style="background-color:var(--fondo);  color: var(--nones)">Login </legend>
-	<form style="background-color:var(--fondo); padding: 1px 1px 1px 1px" action="checklogin.php" method="POST"><br><br>
-		<input type="hidden" id="idIp" name="nmIpExt">
-		<input type="hidden" id="idLoc" name="nmLugar">
-		<input type="hidden" id="idOrg" name="nmCarrier">
-		<input type="hidden" id="idBrowser" name="nmBrowser">
-
-		Usuario:<input type="text" autocomplete="username" name="uname"><br><br>
-		Contraseña:<input type="password" autocomplete="current-password" name="upassword"><br><br>
-		<input type="submit" value="Login" name="sub">
-		<br>
-		<?php 
-		if(isset($_REQUEST["err"]))
-			$msg="Sin acceso, datos incorrectos";
-		?>
-		<p style="color:red;">
-			<?php 
-				if(isset($msg))
-				{	
-					echo $msg;
-				}
-			?>
-		</p>
-	</form>
-	</fieldset>
-</center>
-<script type="text/javascript">
-// Base
-let apiKey = 'd9e53816d07345139c58d0ea733e3870';
-
-
-
-  //$.getJSON('http://ip-api.com/json', function(data) {
-
-/*
- $.getJSON('http://smart-ip.net/geoip-json?callback=?', function(data) {
-		console.log(JSON.stringify(data, null, 2));
-		ipLoc="<?php echo $_SERVER['REMOTE_ADDR']; ?>";
-		$("#response").html(JSON.stringify(data, null, 2)+"ipLOCAL ["+ipLoc+"]");
-		  $("#idIp").val(data.geoplugin_request);
-		  $("#idLoc").val(data.geoplugin_city+", "+data.geoplugin_region);
-		  $("#idOrg").val(data.org);
-		  $("#idBrowser").val(navigator.userAgent);
-		  $("#ip").html(data.geoplugin_request);
-		  $("#loc").html(data.geoplugin_city+", "+data.geoplugin_region);
-		  $("#org").html(data.org);
-		  $("#browser").html(navigator.userAgent);
-		  console.log(navigator);
-});
-*/
-</script>
-
+    <div class="card login-card shadow-lg">
+        <div class="login-header">
+            <h3 class="fw-bold mb-1">👓 ÓpticaLab</h3>
+            <p class="small mb-0 opacity-75">Sistema de Inventario y Ventas</p>
+        </div>
+        <div class="card-body p-4">
+            <?php if (!empty($errorMsg)): ?>
+                <div class="alert <?php echo isset($_GET['timeout']) ? 'alert-warning' : 'alert-danger'; ?> small py-2 mb-3 text-center">
+                    <?php echo htmlspecialchars($errorMsg); ?>
+                </div>
+            <?php endif; ?>
+            <form method="POST" autocomplete="on">
+                <div class="mb-3">
+                    <label class="form-label small fw-bold text-secondary">Usuario</label>
+                    <input type="text" name="username" class="form-control" required autofocus placeholder="Ingresa tu usuario">
+                </div>
+                <div class="mb-4">
+                    <label class="form-label small fw-bold text-secondary">Contraseña</label>
+                    <input type="password" name="password" class="form-control" required placeholder="••••••••">
+                </div>
+                <button type="submit" name="login" class="btn btn-primary w-100 fw-bold shadow-sm">Ingresar al Sistema</button>
+            </form>
+        </div>
+        <div class="card-footer bg-white border-0 text-center pb-3">
+            <small class="text-muted">Cierre automático tras 10 min de inactividad</small>
+        </div>
+    </div>
 </body>
-
 </html>
-

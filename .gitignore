@@ -2,3 +2,10 @@
 *.log
 node_modules/
 vendor/
+dist/
+.DS_Store
+.agent-cache/
+*.sql
+*.csv
+*.ods
+

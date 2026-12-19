@@ -27,9 +27,9 @@ if (isset($_POST['ajax'])) {
     $id_marca = (int)$_POST['id_marca'];
     $id_material = (int)$_POST['id_material'];
     $id_tratamiento = (int)$_POST['id_tratamiento'];
-    $ubicacion = $conn->real_escape_string($_POST['ubicacion']);
-    $vision = $conn->real_escape_string($_POST['vision']);
-    $serie = $conn->real_escape_string($_POST['serie']);
+    $ubicacion = trim($_POST['ubicacion'] ?? 'Cajon 1');
+    $vision = trim($_POST['vision'] ?? 'Mono');
+    $serie = trim($_POST['serie'] ?? '');
     $cantidad = (int)$_POST['cantidad'];
     $requiereAdi = (stripos($vision, 'Bifocal') !== false || stripos($vision, 'Progresivo') !== false);
     $adi = ($requiereAdi && isset($_POST['adiccion'])) ? (float)$_POST['adiccion'] : 0.00;

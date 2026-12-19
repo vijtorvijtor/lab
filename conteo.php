@@ -45,6 +45,11 @@ if (isset($_POST['ajax_conteo'])) {
 }
 
 include 'header.php';
+
+$histConteo = (isset($_SESSION['historial_conteo']) && is_array($_SESSION['historial_conteo'])) ? $_SESSION['historial_conteo'] : [];
+$histCount = count($histConteo);
+$ultimoHist = $histCount > 0 ? end($histConteo) : null;
+$ultimaDesc = $ultimoHist ? ($ultimoHist['descripcion'] ?? 'Deshacer') : 'No hay acciones previas';
 ?>
 
 <!-- Conteo Físico por Lotes con Lector de Códigos de Barras -->

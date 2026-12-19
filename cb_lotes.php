@@ -72,6 +72,23 @@ if (isset($_POST['ajax_deshacer_ultimo_conteo'])) {
     exit;
 }
 
+// 1.5 TOMAR O LIMPIAR FOTO INICIAL (SNAPSHOT) PARA AUDITORÍA DE DISCREPANCIAS EN CONTEO POR ETAPAS
+if (isset($_POST['ajax_snapshot_conteo'])) {
+    $accionSnap = $_POST['accion_snap'] ?? 'tomar';
+    if ($accionSnap === 'limpiar') {
+        unset($_SESSION['snapshot_conteo'], $_SESSION['snapshot_fecha']);
+        responderJSON(['status' => 'OK', 'message' => 'Foto base de auditoría reiniciada.']);
+    }
+    $snap = [];
+    $resS = $conn->query("SELECT id_mica, stock_actual FROM micas");
+    while ($rS = $resS->fetch_assoc()) {
+        $snap[(int)$rS['id_mica']] = (int)$rS['stock_actual'];
+    }
+    $_SESSION['snapshot_conteo'] = $snap;
+    $_SESSION['snapshot_fecha'] = date('d/m/Y H:i:s');
+    responderJSON(['status' => 'OK', 'fecha' => $_SESSION['snapshot_fecha'], 'total' => count($snap)]);
+}
+
 // 2. PONER EN 0 UN GRUPO (MARCA + TRATAMIENTO + UBICACIÓN) PARA CONTEO DESDE CERO
 if (isset($_POST['ajax_reset_grupo_conteo'])) {
     $id_marca = (int)$_POST['id_marca'];
@@ -84,6 +101,11 @@ if (isset($_POST['ajax_reset_grupo_conteo'])) {
 
     $conn->begin_transaction();
     try {
+        // Guardar foto inicial (snapshot) antes de poner en 0 si aún no existía para estas micas
+        if (!isset($_SESSION['snapshot_conteo']) || !is_array($_SESSION['snapshot_conteo'])) {
+            $_SESSION['snapshot_conteo'] = [];
+            $_SESSION['snapshot_fecha'] = date('d/m/Y H:i:s');
+        }
         $whereTrat = ($id_tratamiento > 0) ? " AND id_tratamiento = $id_tratamiento " : "";
         $resM = $conn->query("SELECT id_mica, stock_actual FROM micas WHERE id_marca = $id_marca $whereTrat AND ubicacion = '$ubicacion' AND stock_actual > 0");
         $afectados = 0;
@@ -94,6 +116,9 @@ if (isset($_POST['ajax_reset_grupo_conteo'])) {
         while ($row = $resM->fetch_assoc()) {
             $idM = (int)$row['id_mica'];
             $stAnt = (int)$row['stock_actual'];
+            if (!isset($_SESSION['snapshot_conteo'][$idM])) {
+                $_SESSION['snapshot_conteo'][$idM] = $stAnt;
+            }
             $stmtUp->bind_param("i", $idM);
             $stmtUp->execute();
             $stmtMov->bind_param("iii", $idM, $stAnt, $stAnt);

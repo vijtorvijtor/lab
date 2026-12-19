@@ -8,6 +8,7 @@
 ./sube.sh menu.php
 ./sube.sh footer.php
 ./sube.sh index.php
+./sube.sh dashboard.php
 ./sube.sh nota.php
 ./sube.sh cb_lotes.php
 ./sube.sh alta_material.php

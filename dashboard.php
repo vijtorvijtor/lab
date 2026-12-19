@@ -4,11 +4,17 @@ require_once 'db.php';
 require_once 'header.php';
 
 // Consultas rápidas para salud del inventario
+$critico = 0;
 $resCritico = $conn->query("SELECT COUNT(*) as total FROM micas WHERE stock_actual <= 1");
-$critico = $resCritico->fetch_assoc()['total'];
+if ($resCritico && ($rC = $resCritico->fetch_assoc())) {
+    $critico = (int)$rC['total'];
+}
 
-$resSinMov = $conn->query("SELECT COUNT(*) as total FROM micas WHERE stock_actual > 0 AND (ultima_actualizacion < DATE_SUB(NOW(), INTERVAL 3 MONTH))");
-$sinMov = $resSinMov->fetch_assoc()['total'];
+$sinMov = 0;
+$resSinMov = $conn->query("SELECT COUNT(*) as total FROM micas m WHERE m.stock_actual > 0 AND NOT EXISTS (SELECT 1 FROM movimientos_inventario mov WHERE mov.id_mica = m.id_mica AND mov.fecha >= DATE_SUB(NOW(), INTERVAL 3 MONTH))");
+if ($resSinMov && ($rSM = $resSinMov->fetch_assoc())) {
+    $sinMov = (int)$rSM['total'];
+}
 
 $snapshotActivo = isset($_SESSION['snapshot_conteo']) && is_array($_SESSION['snapshot_conteo']) && !empty($_SESSION['snapshot_conteo']);
 ?>
